@@ -7,6 +7,12 @@ test('an extra lane halves it, and so does using both sides', () => {
   assert.ok(Math.abs(simulate(town(), { window: 0, addLane: ['East Rd'] }).last - 30) < 3);
   assert.ok(Math.abs(simulate(town(), { window: 0, contraflow: ['East Rd'] }).last - 30) < 3);
 });
+test('every lane count and road type carries what it should', () => {
+  for (const [lanes, highway, cars, perHour] of [[2, 'secondary', 900, 900], [4, 'secondary', 1800, 1800], [6, 'secondary', 2700, 2700], [8, 'secondary', 3600, 3600], [2, 'trunk', 1600, 1600], [4, 'trunk', 3200, 3200], [6, 'tertiary', 2100, 2100]]) {
+    const r = simulate(town({ lanes, highway, cars }), { window: 0 }), flow = cars * .8 / (r.outT[Math.floor(cars * .9)] - r.outT[Math.floor(cars * .1)]) * 3600;
+    assert.ok(Math.abs(flow / perHour - 1) < .03, `${highway}, ${lanes / 2} out: ${Math.round(flow)} an hour, not ${perHour}`);
+  }
+});
 test('two exits share the traffic; closing one sends everyone to the other', () => {
   const net = town({ west: true }), both = simulate(net, { window: 0 }), one = simulate(net, { window: 0, closedExits: ['West Rd, west'] });
   assert.equal(Object.keys(both.byExit).length, 2); assert.equal(one.byExit['East Rd, east'], 900); assert.ok(one.last > both.last * 1.5);
@@ -38,6 +44,22 @@ test('turning a divided road outbound uses the inbound side as well', () => {
     way(11, [1, 3], { highway: 'secondary', name: 'East Rd', oneway: 'yes', lanes: '1' }), way(12, [4, 1], { highway: 'secondary', name: 'East Rd', oneway: 'yes', lanes: '1' })];
   const net = buildNetwork({ elements: el }, { bbox: [-.01, -.015, .01, .015], cars: 900 }), a = simulate(net, { window: 0 }), b = simulate(net, { window: 0, contraflow: ['East Rd'] });
   assert.ok(b.last < a.last * .6, `${a.last} to ${b.last}`); assert.equal(b.flipped.length, 1); adds(b);
+});
+test('every stretch of the inbound side turns outbound, even where the quickest legal way out is to drive in and turn round', () => {
+  const N = (id, lat, lon) => ({ type: 'node', id, lat, lon }), way = (id, nodes, name, tags) => ({ type: 'way', id, nodes, tags: { highway: 'secondary', name, oneway: 'yes', lanes: '1', ...tags } });
+  const el = [N(1, 0, 0), N(2, .001, 0), N(3, 0, .02), N(4, .0003, .02), N(5, .0003, .01), N(6, .0003, .005), way(10, [1, 2], 'Home St', { highway: 'residential', oneway: 'no', lanes: '24' }),
+    way(11, [1, 3], 'East Rd'), way(12, [4, 5], 'East Rd'), way(13, [5, 6], 'East Rd'), way(14, [6, 1], 'East Rd')];
+  const net = buildNetwork({ elements: el }, { bbox: [-.01, -.015, .01, .015], cars: 900 }), a = simulate(net, { window: 0 }), b = simulate(net, { window: 0, contraflow: ['East Rd'] });
+  assert.equal(b.flipped.length, 3); assert.ok(b.last < a.last * .6, `${a.last} to ${b.last}`); adds(b);
+});
+test('every road counts as out at the town edge, however far away its next junction is', () => {
+  const N = (id, lat, lon) => ({ type: 'node', id, lat, lon }), way = (id, nodes, name, tags) => ({ type: 'way', id, nodes, tags: { highway: 'secondary', name, oneway: 'yes', lanes: '1', ...tags } });
+  // Outbound side: no junction for 9 km. Inbound side: one just past the edge.
+  const el = [N(1, 0, 0), N(2, .001, 0), N(3, 0, .016), N(8, 0, .1), N(4, .0003, .016), N(9, .0003, .1), N(7, 0, .005), way(10, [1, 2], 'Home St', { highway: 'residential', oneway: 'no', lanes: '24' }),
+    way(11, [1, 7], 'East Rd', { oneway: 'no', lanes: '4' }), way(12, [7, 3, 8], 'East Rd'), way(13, [9, 4], 'East Rd'), way(14, [4, 7], 'East Rd')];
+  const net = buildNetwork({ elements: el }, { bbox: [-.01, -.015, .01, .015], cars: 900 }), a = simulate(net, { window: 0 }), b = simulate(net, { window: 0, contraflow: ['East Rd'] });
+  assert.deepEqual(net.exits.flatMap(x => x.nodes).map(n => net.lon[n]), [.016, .016]);
+  assert.ok(b.last < a.last * .6, `${a.last} to ${b.last}`); adds(b);
 });
 test('streets with no drawn connection to any way out are not counted as homes', () => {
   const N = (id, lat, lon) => ({ type: 'node', id, lat, lon }), way = (id, nodes, tags) => ({ type: 'way', id, nodes, tags });

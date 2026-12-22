@@ -36,6 +36,10 @@ export function buildNetwork(osm, { bbox, polygon = null, cars = 0, name = '' })
   };
   const inTown = polygon ? (a, o) => inPolygon(polygon, a, o) : (a, o) => a > bbox[0] && a < bbox[2] && o > bbox[1] && o < bbox[3];
 
+  // The first point past the edge ends the road, or a road with no junction for miles would look like a slower way out.
+  const past = (a, o) => a < bbox[0] || a > bbox[2] || o < bbox[1] || o > bbox[3], pastId = id => id != null && past(pos.get(id).lat, pos.get(id).lon);
+  const crosses = (ids, i) => pastId(ids[i]) && (!pastId(ids[i - 1] ?? ids[i]) || !pastId(ids[i + 1] ?? ids[i]));
+
   for (const w of ways) {
     const t = w.tags, main = BIG.test(t.highway), [v, perLane] = kind(t.highway);
     const back = t.oneway === '-1', oneWay = back || t.oneway === 'yes' || t.junction === 'roundabout' || /^motorway/.test(t.highway);
@@ -49,7 +53,7 @@ export function buildNetwork(osm, { bbox, polygon = null, cars = 0, name = '' })
     for (let i = 1; i < ids.length; i++) {
       const p = pos.get(ids[i - 1]), q = pos.get(ids[i]);
       len += metres(p.lat, p.lon, q.lat, q.lon);
-      if (uses.get(ids[i]) < 2) continue;
+      if (uses.get(ids[i]) < 2 && !crosses(ids, i)) continue;
       const a = node(ids[start]), b = node(ids[i]), pts = ids.slice(start, i + 1).map(n => [pos.get(n).lat, pos.get(n).lon]);
       const mid = pts[pts.length >> 1];
       if (HOMES.test(t.highway) && inTown(mid[0], mid[1])) for (const n of [a, b]) homes.set(n, (homes.get(n) || 0) + len / 2);
@@ -64,8 +68,7 @@ export function buildNetwork(osm, { bbox, polygon = null, cars = 0, name = '' })
   }
 
   const cLat = (bbox[0] + bbox[2]) / 2, cLon = (bbox[1] + bbox[3]) / 2;
-  const past = n => lat[n] < bbox[0] || lat[n] > bbox[2] || lon[n] < bbox[1] || lon[n] > bbox[3];
-  const edge = new Set([...big].filter(past)), exits = new Map();
+  const edge = new Set([...big].filter(n => past(lat[n], lon[n]))), exits = new Map();
   // A divided road's inbound side counts too: it becomes a way out when all lanes are turned outbound.
   for (const l of links) for (const [inner, n] of [[l.a, l.b], [l.b, l.a]]) if (edge.has(n) && !edge.has(inner)) {
     const angle = Math.atan2((lon[n] - cLon) * Math.cos(cLat * Math.PI / 180), lat[n] - cLat) * 180 / Math.PI;

@@ -52,12 +52,12 @@ function route(nNodes, links, into, isExit, shut, dist, next) {
 }
 
 export function simulate(net, scenario = {}) {
-  const s = { cars: net.cars, window: 30, waves: false, contraflow: [], addLane: [], newLinks: [], closedExits: [], fire: null, seed: 1, record: false, ...scenario };
+  const s = { cars: net.cars, window: 30, waves: false, contraflow: [], addLane: [], newLinks: [], closedExits: [], fire: null, burn: BURN, capacity: 1, seed: 1, record: false, ...scenario };
   const nNodes = net.lat.length, random = rng(s.seed), dt = 2;
-  const links = net.links.map(l => ({ ...l }));
+  const links = net.links.map(l => ({ ...l, perLane: l.perLane * s.capacity }));
   for (const { a, b } of s.newLinks) {
     const pts = [[net.lat[a], net.lon[a]], [net.lat[b], net.lon[b]]], len = Math.max(1, metres(...pts[0], ...pts[1]));
-    const l = { a, b, len, v: 9, perLane: 500, lanes: 1, name: 'new link', main: false, pts, rev: links.length + 1 };
+    const l = { a, b, len, v: 9, perLane: 500 * s.capacity, lanes: 1, name: 'new link', main: false, pts, rev: links.length + 1 };
     links.push(l, { ...l, a: b, b: a, pts: [...pts].reverse(), rev: links.length });
   }
   const into = Array.from({ length: nNodes }, () => []), isExit = new Uint8Array(nNodes), exitOf = new Map();
@@ -69,13 +69,19 @@ export function simulate(net, scenario = {}) {
   });
   const dist = new Float64Array(nNodes), next = new Int32Array(nNodes);
   let t = 0;
-  const shut = l => t >= l.fireAt && t < l.fireAt + BURN;
+  const shut = l => t >= l.fireAt && t < l.fireAt + s.burn;
   route(nNodes, links, into, isExit, () => false, dist, next);
 
   // Road changes apply to the direction that leads out of town.
   const outbound = l => dist[l.b] < dist[l.a], flipped = [];
+  // Which side of a divided road runs inbound: judged by distance to the edge if every road ran both ways.
+  const far = new Float64Array(nNodes);
+  if (s.contraflow.length) {
+    const both = links.flatMap(l => [l, { ...l, a: l.b, b: l.a }]), intoBoth = into.map(() => []);
+    both.forEach((l, i) => intoBoth[l.b].push(i)); route(nNodes, both, intoBoth, isExit, () => false, far, new Int32Array(nNodes));
+  }
   links.forEach((l, i) => {
-    if (l.rev >= 0 || outbound(l) || !s.contraflow.includes(l.name)) return;      // inbound side of a divided road
+    if (l.rev >= 0 || far[l.b] <= far[l.a] || !s.contraflow.includes(l.name)) return;
     into[l.b].splice(into[l.b].indexOf(i), 1); [l.a, l.b] = [l.b, l.a]; into[l.b].push(i); flipped.push(i);
   });
   for (const l of links) if (outbound(l)) {
@@ -103,7 +109,7 @@ export function simulate(net, scenario = {}) {
   const homesByFire = [...homeFire].filter(([h, at]) => atHome.has(h) && isFinite(at)).sort((a, b) => a[1] - b[1]);
   let active = [], departed = 0, exposed = 0, burnt = 0, burntHomes = 0, onRoad = 0, peak = -1, peakDist = null;
   const enter = (l, c) => {
-    if (!l.on) { l.on = true; active.push(l); l.credit = Math.min(l.credit + (t - l.seen) * l.rate, Math.max(1, l.rate * dt)); l.seen = t; }
+    if (!l.on) { l.on = true; active.push(l); l.credit = Math.min(l.credit + (t - l.seen) * l.rate, 1 + l.rate * dt); l.seen = t; }
     l.q.push([t + l.len / l.v, c, t]); log(c, l.id);
   };
   links.forEach((l, i) => { l.id = i; });
@@ -122,7 +128,7 @@ export function simulate(net, scenario = {}) {
     const shift = active.length ? Math.floor(random() * active.length) : 0, now = active; let moved = false;
     for (let k = 0; k < now.length; k++) {
       const l = now[(k + shift) % now.length];
-      l.credit = Math.min(l.credit + (t - l.seen) * l.rate, Math.max(1, l.rate * dt)); l.seen = t;
+      l.credit = Math.min(l.credit + (t - l.seen) * l.rate, 1 + l.rate * dt); l.seen = t;
       while (l.q.length && l.q[0][0] <= t && l.credit >= 1) {
         const [ready, c, since] = l.q[0];
         if (!isExit[l.b]) {
@@ -144,7 +150,7 @@ export function simulate(net, scenario = {}) {
     }
     // Nobody can move and no road will reopen: the rest are stranded.
     if (!moved && departed === n && !active.some(l => isExit[l.b] || next[l.b] >= 0) && ![...waiting.keys()].some(k => next[k] >= 0)
-      && (!s.fire || burnt === burning.length && t > (burning.at(-1)?.fireAt ?? 0) + BURN + REROUTE)) break;
+      && (!s.fire || burnt === burning.length && t > (burning.at(-1)?.fireAt ?? 0) + s.burn + REROUTE)) break;
   }
 
   const at = q => outT.length >= n * q && n ? outT[Math.min(outT.length - 1, Math.ceil(n * q) - 1)] / 60 : null;

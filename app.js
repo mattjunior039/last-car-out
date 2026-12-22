@@ -1,6 +1,6 @@
 import { findTown, fetchRoads, toNetwork } from './towns.js';
 import { fireSpeed, BURN } from './sim.js';
-import { SEEDS, apply, candidates, compare, better } from './fixes.js';
+import { SEEDS, apply, candidates, compare, better, helps, sameAs, buildPlan, badDays } from './fixes.js';
 
 const $ = id => document.getElementById(id), css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const C = Object.fromEntries(['sign', 'land', 'paper', 'ink', 'soft', 'line', 'move', 'jam', 'fire'].map(k => [k, css('--' + k)]));
@@ -10,7 +10,7 @@ const num = n => Math.round(n).toLocaleString('en-US'), plural = (n, w) => `${nu
 const map = $('map'), g = map.getContext('2d'), roads = document.createElement('canvas'), rg = roads.getContext('2d');
 
 let town, net, plan, geo = [], base, shown, fix = null, view = { x: 0, y: 0, k: .05 }, W = 0, H = 0, dpr = 1;
-let T = 0, playing = false, stale = true, placing = false, token = 0, exitBoxes = [], tried = [];
+let T = 0, playing = false, stale = true, placing = false, token = 0, exitBoxes = [], tried = [], before, full = null;
 
 /* ---------- workers ---------- */
 const jobs = new Map(); let jobId = 0, turn = 0;
@@ -34,7 +34,7 @@ async function open(id, query) {
     const n = toNetwork(t);
     if (!n.homes.length) throw new Error(`No residential streets were found in ${t.name}. Try a nearby town.`);
     if (!n.exits.length) throw new Error(`No main road out of ${t.name} was found, so there is nothing to test. Try a nearby town.`);
-    town = t; net = n; fix = null; base = shown = undefined;
+    town = t; net = n; fix = null; base = shown = undefined; clearFixes();
     const [s, w, no, e] = net.bbox;
     plan = { cars: net.cars, window: 60, closedExits: t.closedExits || [], fire: t.fire || null, waves: false, contraflow: [], addLane: [], newLinks: [] };
     town.fireSpot = t.fire || { lat: no, lon: e, toward: 225, kmh: 3, start: 0 };
@@ -68,7 +68,7 @@ async function rerun(note = '', start = false) {
   } catch (e) { if (mine === token) say(`The simulation stopped: ${e.message}`, true); }
 }
 function ready(note) {
-  shown.backward = new Set(shown.flipped);
+  shown.backward = new Set(shown.flipped); $('find').disabled = false;
   T = Math.min(T, span()); stale = true;
   const stuck = shown.stranded; say([stuck && `${plural(stuck, 'car')} had no open road out.`, note].filter(Boolean).join(' '), stuck > shown.n * .01);
   fillControls(); drawChart();
@@ -100,31 +100,56 @@ $('search').onsubmit = e => { e.preventDefault(); const q = $('q').value.trim();
 $('saved').append(...Object.entries(SAVED).map(([id, name]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.dataset.id = id; b.onclick = () => open(id); return b; }));
 
 /* ---------- fixes ---------- */
-function clearFixes() { tried = []; $('list').replaceChildren(); $('prog').hidden = true; $('find').disabled = false; $('findNote').textContent = 'Tests changes to roads and to how people leave, three times each.'; }
+function clearFixes() { tried = []; full = null; $('plan').hidden = $('stack').hidden = true; $('stack').disabled = false; $('list').replaceChildren(); $('prog').hidden = true; $('find').disabled = !base; $('findNote').textContent = 'Tests changes to roads and to how people leave, three times each.'; }
+const runs3 = (s, tick = () => {}) => Promise.all(SEEDS.map(seed => run({ ...s, seed }).then(r => { tick(); return r; })));
 $('find').onclick = async () => {
   if (!base) return;
   const mine = token, began = performance.now(), p = $('prog'); let done = 0; clearFixes(); $('find').disabled = true; p.hidden = false; p.removeAttribute('value');
-  const each = s => Promise.all(SEEDS.map(seed => run({ ...s, seed }).then(r => { if (mine === token) p.value = ++done; return r; })));
+  const each = s => runs3(s, () => { if (mine === token) p.value = ++done; });
   try {
-    const before = await each(plan), list = candidates(net, plan, before[0]); if (mine !== token) return; p.max = SEEDS.length * (list.length + 1); p.value = done;
-    const all = await Promise.all(list.map(async f => ({ f, ...compare(before, await each(apply(plan, f))) }))); if (mine !== token) return;
-    tried = all.sort(better); $('findNote').textContent = `Ran ${done} evacuations in ${((performance.now() - began) / 1000).toFixed(1)} seconds. Pick one to watch it.`; showFixes();
+    before = await each(plan); const list = candidates(net, plan, before[0]), fewer = [.1, .2]; if (mine !== token) return; p.max = SEEDS.length * (list.length + 1 + fewer.length); p.value = done;
+    const score = async f => ({ f, ...compare(before, await each(apply(plan, f))) });
+    const [all, less] = await Promise.all([Promise.all(list.map(score)), Promise.all(fewer.map(x => score({ patch: {}, carShare: 1 - x })))]); if (mine !== token) return;
+    const points = [...fewer.map((x, i) => [x, less[i]]), [.3, all.find(x => x.f.carShare)]]; for (const x of all) if (x.f.kind === 'road') x.same = sameAs(x, points, plan);
+    $('stack').hidden = false; tried = all.sort(better); $('findNote').textContent = `Ran ${done} evacuations in ${((performance.now() - began) / 1000).toFixed(1)} seconds. Pick one to watch it.`; showFixes();
   } catch (e) { if (mine === token) $('findNote').textContent = `The search stopped: ${e.message}`; }
   if (mine === token) { $('find').disabled = false; p.hidden = true; }
 };
 function gain(x) {
-  const m = x.minutes == null ? '' : Math.abs(x.minutes) < 1 ? 'no time saved' : `${plural(Math.abs(x.minutes), 'minute')} ${x.minutes > 0 ? 'sooner' : 'later'}`;
+  const m = x.minutes == null ? '' : Math.abs(x.minutes) < 1 ? 'no time saved' : `${long(Math.abs(x.minutes))} ${x.minutes > 0 ? 'sooner' : 'later'}`;
   if (!plan.fire) return m || 'no clear change';
   if (x.f.carShare) return `Cars met by fire fall from ${Math.round(x.before * 100)}% to ${Math.round(x.after * 100)}%${m ? ', ' + m : ''}`;
   return `${x.saved > 0 ? num(x.saved) + ' fewer' : num(-x.saved) + ' more'} cars met by fire${m ? ', ' + m : ''}`;
 }
-// Worth showing as a gain: every repeat agrees, by at least 1% of cars or 2 minutes, and nothing else gets worse.
-const helps = x => { const a = plan.fire && x.savedLow > plan.cars * .01, b = x.low > 2; return (a || b) && (x.minutes ?? 0) > -2 && x.savedLow > -plan.cars * .01; };
+// How bad is it, in one figure: the share of cars met by fire, or the time until 9 in 10 are out.
+const badness = (share, t90) => plan.fire ? `${Math.round(share * 100)}%` : t90 == null ? 'never' : long(t90).replace(/ minutes?$/, ' min');
+// 95 minutes, 3 h 48 min
+const long = m => m < 120 ? plural(m, 'minute') : `${Math.floor(Math.round(m) / 60)} h ${Math.round(m) % 60} min`;
+const el = (tag, cls, text, ...kids) => { const e = document.createElement(tag); e.className = cls; e.textContent = text; e.append(...kids); return e; };
+$('stack').onclick = async () => {
+  const mine = token, b = $('stack'); b.disabled = $('find').disabled = true; b.textContent = 'Building a plan…'; let ran = 0; const each = s => runs3(s, () => ran++);
+  try {
+    const got = await buildPlan(net, plan, before, each); if (mine !== token) return;
+    if (!got) { b.hidden = true; $('plan').hidden = false; $('plan').replaceChildren(el('div', 'test', 'No same-day change makes a clear difference here.')); return; }
+    b.textContent = 'Testing it on worse days…';
+    const days = await Promise.all(badDays(plan, before[0]).map(async d => { const [was, now] = await Promise.all([each(d.scenario), each(apply(d.scenario, got.fix))]); return { name: d.name, ...compare(was, now), s: d.scenario }; })); if (mine !== token) return;
+    full = { ...got, days, ran }; b.hidden = true; showPlan(); choose(full.fix);
+  } catch (e) { if (mine === token) $('findNote').textContent = `The plan stopped: ${e.message}`; }
+  finally { b.textContent = 'Stack them into one plan'; b.disabled = $('find').disabled = false; }
+};
+function showPlan() {
+  const last = full.steps.at(-1), mean90 = before.every(r => r.t90 != null) ? before.reduce((a, r) => a + r.t90, 0) / before.length : null, b = el('button', 'sign', ''), row = (a, v) => el('tr', '', '', el('td', '', a), el('td', '', v));
+  const at = x => badness(x.after, mean90 == null || x.minutes == null ? null : mean90 - x.minutes), won = full.days.filter(d => helps(d, d.s)).length;
+  b.type = 'button'; b.setAttribute('aria-pressed', fix === full.fix); b.onclick = () => choose(fix === full.fix ? null : full.fix);
+  b.append(el('strong', '', full.fix.title), el('span', 'big', gain({ ...last, f: { carShare: 1 } })), el('table', '', '', row('Do nothing', badness(last.before, mean90)), ...full.steps.map(x => row(`+ ${x.f.title}${x.f.kind === 'road' ? ', all lanes out' : ''}`, at(x)))));
+  const t = el('div', 'test', '', el('p', '', '', el('b', '', `Still helps on ${won} of ${full.days.length} worse days`)), el('table', '', '', ...full.days.map(d => row(d.name, plan.fire ? `${Math.round(d.before * 100)}% → ${Math.round(d.after * 100)}%` : d.minutes == null ? 'unclear' : `${long(d.minutes).replace(/ minutes?$/, ' min')} sooner`))));
+  t.append(el('p', 'note', 'One main road always stays open for fire engines coming in.')); $('plan').replaceChildren(b, t); $('plan').hidden = false;
+}
 function showFixes() {
   $('list').replaceChildren(...tried.slice(0, 10).map(x => {
     const li = document.createElement('li'), b = document.createElement('button'), add = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; e.textContent = text; b.append(e); };
-    b.type = 'button'; b.className = `sign ${helps(x) ? x.f.kind : 'weak'}`; b.setAttribute('aria-pressed', fix === x.f);
-    add('strong', '', x.f.title); add('span', '', x.f.action); add('span', 'gain', helps(x) ? gain(x) : 'No clear gain'); if (helps(x)) add('span', 'note', x.f.note);
+    b.type = 'button'; b.className = `sign ${helps(x, plan) ? x.f.kind : 'weak'}`; b.setAttribute('aria-pressed', fix === x.f);
+    add('strong', '', x.f.title); add('span', '', x.f.action); const good = helps(x, plan); add('span', 'gain', good ? gain(x) : 'No clear gain'); if (good && x.same) add('span', 'note', `As good as ${isFinite(x.same) ? Math.max(1, Math.round(x.same * 100)) : 'over 30'}% fewer cars.`); if (good) add('span', 'note', x.f.note);
     b.onclick = () => choose(fix === x.f ? null : x.f); li.append(b); return li;
   }));
 }
@@ -132,7 +157,7 @@ async function choose(f) {
   const mine = ++token; fix = f;
   const r = f ? await run({ ...apply(plan, f), record: true }) : base; if (mine !== token) return;
   geo.length = net.links.length; for (const { a, b } of f?.patch.newLinks || []) { const p = [[net.lat[a], net.lon[a]], [net.lat[b], net.lon[b]]]; geo.push(shape(p), shape([p[1], p[0]])); }
-  shown = r; T = 0; ready(f ? `Showing: ${f.title}, ${f.action.toLowerCase()}. The dashed line is without it.` : ''); showFixes(); if (!calm) playing = true; syncPlay();
+  shown = r; T = 0; if (full) showPlan(); ready(f ? `Showing: ${f.title}, ${f.action.toLowerCase()}. The dashed line is without it.` : ''); showFixes(); if (!calm) playing = true; syncPlay();
   if (innerWidth <= 820) scrollTo({ top: 0, behavior: calm ? 'auto' : 'smooth' });
 }
 

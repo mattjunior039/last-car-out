@@ -33,7 +33,8 @@
     <details><summary>Ways out <span id="exitCount"></span></summary><div id="exits"></div></details>
     <details><summary>How this works, and its limits</summary>
       <p>Roads come from OpenStreetMap. Each road holds a limited number of cars and lets a limited number through per hour, so jams form and spread back. Drivers switch to the quickest open road every two minutes.</p>
-      <p>The number of cars and what each lane can carry are assumptions. The fire is a simple oval driven by wind. It does not know about terrain, embers or firefighters. A road fire reaches is shut for an hour.</p>
+      <p>The number of cars and what each lane can carry are assumptions. The fire is a simple oval driven by wind. It does not know about terrain, embers or firefighters. A road fire reaches is shut for an hour. A car counts as out when it crosses the town's edge, so jams farther away are missed.</p>
+      <p>“3 in 10 cars stay home” is a target, not a forecast. In Paradise it works out at about one car per home.</p>
       <p>We checked it against the federal record of Paradise in 2018. <a href="docs/paradise-check.html">See what matched and what did not.</a></p>
     </details>
   </div>
@@ -43,6 +44,8 @@
   <button id="find" type="button">Find the best fix</button>
   <p id="findNote">Tests changes to roads and to how people leave, three times each.</p>
   <progress id="prog" hidden></progress>
+  <button id="stack" type="button" hidden>Stack them into one plan</button>
+  <div id="plan" hidden></div>
   <ol id="list"></ol>
 </aside>
 

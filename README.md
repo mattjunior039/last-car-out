@@ -1,6 +1,6 @@
 # Way Out
 
-Pick a town, watch everyone try to leave at once, light a wildfire, and find the one change that helps most.
+Pick a town, watch everyone try to leave at once, light a wildfire, and find the changes that get people out.
 
 **[Open the live page](https://mattjunior039.github.io/way-out/)**
 
@@ -19,7 +19,8 @@ Then open http://localhost:8777. Tests need Node 22 or newer: `npm test`.
 1. **Roads.** `osm.js` turns OpenStreetMap roads into one-way links between junctions. Main roads that cross the edge of the map are the ways out.
 2. **Traffic.** `sim.js` gives each link room for a limited number of cars and lets a limited number out per hour. When a road fills up, the one behind it stops too. Drivers re-choose the quickest open road every two minutes.
 3. **Fire.** An oval that grows with the wind. A road it reaches is shut to new cars for an hour.
-4. **Fixes.** `fixes.js` lists changes based on where the jam forms: turn all lanes outbound, add a lane, open a short link, take fewer cars, leave in two waves. Each runs three times against the same three random starts. A gain only counts if all three agree.
+4. **Fixes.** `fixes.js` lists changes based on where the jam forms: turn all lanes outbound, add a lane, open a short link, take fewer cars, leave in two waves. Each runs three times against the same three random starts. A gain only counts if all three agree. Road changes also show how many fewer cars would do as much good.
+5. **The full plan.** Adds the most useful same-day change, then the next most useful given that one, for up to four. One main road always stays open for fire engines. Then it runs the plan again on worse days: more cars, slower roads, a faster fire, a wind shift, and the busiest way out blocked.
 
 ## Is it right?
 
@@ -27,7 +28,7 @@ We compared it with the federal record of the 2018 evacuation of Paradise. [What
 
 ## Limits
 
-For planning ahead only. In an emergency, follow official orders. Car counts and lane capacities are assumptions. Fire ignores terrain, embers and firefighters. Suggested links ignore houses, walls and cliffs.
+For planning ahead only. In an emergency, follow official orders. Car counts, lane capacities and how long fire shuts a road are assumptions. Fire ignores terrain, embers and firefighters. Suggested links ignore houses, walls and cliffs.
 
 ## Built with
 

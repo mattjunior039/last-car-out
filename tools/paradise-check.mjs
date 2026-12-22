@@ -10,5 +10,8 @@ console.log('fire reaches: ' + Object.entries({ 'Pentz/Bille': [39.7703, -121.57
 const both = ['Skyway', 'Skyway Road', 'Clark Road'];
 for (const [name, x] of Object.entries({ 'no fire': { fire: null }, 'no fire, contraflow': { fire: null, contraflow: both }, 'fire': {}, 'fire, contraflow': { contraflow: both }, 'fire, contraflow, 2 h to leave': { contraflow: both, window: 120 }, 'fire, contraflow, 12,000 cars': { contraflow: both, cars: 12000 }, 'fire, contraflow, 18,000 cars': { contraflow: both, cars: 18000 } })) {
   const rs = run(x), r = rs[0];
-  console.log(`${name.padEnd(32)} out ${Math.round(mean(rs, r => r.out))} exposed ${Math.round(mean(rs, r => r.exposed))} stranded ${r.stranded} | half out ${clock(r.t50)} 90% ${clock(r.t90)} last ${clock(r.last)} | ${r.roads.slice(0, 4).map(q => q.name).join(', ')} | ${Object.entries(r.byExit).map(([k, v]) => k.split(',')[0] + ' ' + v).join(', ')}`);
+  console.log(`${name.padEnd(32)} out ${Math.round(mean(rs, r => r.out))} exposed ${Math.round(mean(rs, r => r.exposed))} stranded ${r.stranded} | half out ${clock(r.t50)} 90% ${clock(mean(rs, r => r.t90))} last ${clock(r.last)} | ${r.roads.slice(0, 4).map(q => q.name).join(', ')} | ${Object.entries(r.byExit).map(([k, v]) => k.split(',')[0] + ' ' + v).join(', ')}`);
 }
+// The hour a burning road stays shut is a guess, so show how much the answer leans on it, and on the number of cars.
+for (const min of [15, 30, 60, 120]) { const rs = run({ burn: min * 60 }); console.log(`roads shut ${min} min`.padEnd(32) + ` 90% ${clock(mean(rs, r => r.t90))} exposed ${Math.round(mean(rs, r => r.exposed) / 150)}%`); }
+for (const cars of [12000, 18000]) { const rs = run({ cars }); console.log(`${cars} cars, normal lanes`.padEnd(32) + ` 90% ${clock(mean(rs, r => r.t90))} exposed ${Math.round(mean(rs, r => r.exposed) / cars * 100)}%`); }
