@@ -1,16 +1,17 @@
 import { findTown, fetchRoads, toNetwork } from './towns.js';
+import { relief } from './relief.js';
 import { fireSpeed, BURN } from './sim.js';
 import { SEEDS, apply, candidates, compare, better, helps, sameAs, buildPlan, badDays, slower } from './fixes.js';
 
 const $ = id => document.getElementById(id), css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const C = Object.fromEntries(['sign', 'land', 'paper', 'ink', 'soft', 'line', 'move', 'jam', 'fire'].map(k => [k, css('--' + k)]));
+const C = Object.fromEntries(['land', 'ink', 'soft', 'move', 'jam', 'fire'].map(k => [k, css('--' + k)]));
 const SAVED = { paradise: 'Paradise, 2018', palisades: 'Pacific Palisades', idyllwild: 'Idyllwild', ojai: 'Ojai', millvalley: 'Mill Valley' };
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const num = n => Math.round(n).toLocaleString('en-US'), plural = (n, w) => `${num(n)} ${w}${Math.round(n) === 1 ? '' : 's'}`;
 const map = $('map'), g = map.getContext('2d'), roads = document.createElement('canvas'), rg = roads.getContext('2d'), signs = document.createElement('canvas'), sg = signs.getContext('2d');
 
 let town, net, plan, geo = [], base, shown, fix = null, view = { x: 0, y: 0, k: .05 }, W = 0, H = 0, dpr = 1;
-let T = 0, playing = false, stale = true, placing = false, token = 0, exitBoxes = [], tried = [], before, full = null;
+let T = 0, playing = false, stale = true, placing = false, token = 0, exitBoxes = [], ground = null, tried = [], before, full = null;
 
 /* ---------- workers ---------- */
 const jobs = new Map(); let jobId = 0, turn = 0;
@@ -38,7 +39,7 @@ async function open(id, query) {
     const n = toNetwork(t);
     if (!n.homes.length) throw new Error(`No residential streets were found in ${t.name}. Try a nearby town.`);
     if (!n.exits.length) throw new Error(`No main road out of ${t.name} was found, so there is nothing to test. Try a nearby town.`);
-    town = t; net = n; fix = null; base = shown = undefined; clearFixes();
+    town = t; net = n; fix = null; ground = null; $('townName').textContent = t.name; $('setup').open = true; relief(n.bbox).then(x => { if (town === t) { ground = x; stale = true; } }).catch(() => {}); base = shown = undefined; clearFixes();
     const [s, w, no, e] = net.bbox;
     plan = { cars: net.cars, window: 60, closedExits: t.closedExits || [], fire: t.fire || null, waves: false, contraflow: [], addLane: [], newLinks: [] };
     town.fireSpot = t.fire || { lat: no, lon: e, toward: 225, kmh: 3, start: 0 };
@@ -56,9 +57,8 @@ async function open(id, query) {
 const shape = pts => { const xy = new Float32Array(pts.length * 2), cum = new Float32Array(pts.length); pts.forEach(([a, o], i) => { const [x, y] = geo.to(a, o); xy[2 * i] = x; xy[2 * i + 1] = y; if (i) cum[i] = cum[i - 1] + Math.hypot(x - xy[2 * i - 2], y - xy[2 * i - 1]); }); return { xy, cum }; };
 
 function fit() {
-  measure(); const wide = innerWidth > 820, L = wide ? 330 : 10, R = wide ? 318 : 10, B = wide ? 150 : 10;
-  const [s, w, n, e] = net.bbox, [x0, y0] = geo.to(n, w), [x1, y1] = geo.to(s, e);
-  view.k = Math.min((W - L - R - 20) / (x1 - x0), (H - B - 20) / (y1 - y0)); view.x = (x0 + x1) / 2 - (L - R) / 2 / view.k; view.y = (y0 + y1) / 2 + B / 2 / view.k; stale = true;
+  measure(); const [s, w, n, e] = net.bbox, [x0, y0] = geo.to(n, w), [x1, y1] = geo.to(s, e), pad = innerWidth > 820 ? 60 : 24;
+  view.k = Math.min((W - pad) / (x1 - x0), (H - pad) / (y1 - y0)); view.x = (x0 + x1) / 2; view.y = (y0 + y1) / 2; stale = true;
 }
 
 let timer;
@@ -87,6 +87,7 @@ function fillControls() {
   $('fireOn').checked = on; $('wind').value = f.toward; $('windOut').value = COMPASS[Math.round(f.toward / 45) % 8];
   $('speed').value = f.kmh / 1.609; $('speedOut').value = `${(f.kmh / 1.609).toFixed(1)} mph`; $('wind').disabled = $('speed').disabled = !on;
   $('exits').replaceChildren(...usedExits().map(x => { const l = document.createElement('label'), c = document.createElement('input'), b = document.createElement('b'); l.className = 'check'; c.type = 'checkbox'; c.checked = !plan.closedExits.includes(x.id); c.onchange = () => toggleExit(x.id); b.dataset.id = x.id; b.textContent = num(shown?.byExit[x.id] || 0); l.append(c, x.id, b); return l; }));
+  $('setupNote').textContent = `${num(plan.cars)} cars, all leaving within ${$('windowOut').value}${on ? `, fire pushed ${$('windOut').value}` : ', no fire'}`;
   $('exitCount').textContent = `(${usedExits().length - plan.closedExits.length} used, ${plan.closedExits.length} shut)`;
 }
 // Big towns touch dozens of streets at the edge; list only those people use or that someone has shut.
@@ -116,7 +117,7 @@ function clearFixes() { tried = []; full = null; $('plan').hidden = $('stack').h
 const runs3 = (s, tick = () => {}) => Promise.all(SEEDS.map(seed => run({ ...s, seed }).then(r => { tick(); return r; })));
 $('find').onclick = async () => {
   if (!base) return;
-  const mine = token, began = performance.now(), p = $('prog'); let done = 0; clearFixes(); $('find').disabled = true; p.hidden = false; p.removeAttribute('value');
+  const mine = token, began = performance.now(), p = $('prog'); let done = 0; clearFixes(); $('find').disabled = true; $('setup').open = false; p.hidden = false; p.removeAttribute('value');
   const each = s => runs3(s, () => { if (mine === token) p.value = ++done; });
   try {
     before = await each(plan); const list = candidates(net, plan, before[0]), fewer = [.1, .2]; if (mine !== token) return; p.max = SEEDS.length * (list.length + 1 + fewer.length); p.value = done;
@@ -129,7 +130,7 @@ $('find').onclick = async () => {
   if (mine === token) { $('find').disabled = false; p.hidden = true; }
 };
 function nothingHelps() {
-  const t = before.every(r => r.t90 != null) ? before.reduce((a, r) => a + r.t90, 0) / before.length : null, b = el('button', 'plain', plan.fire ? 'Move the fire' : 'Start a fire'); b.type = 'button'; b.onclick = () => { place(true); if (innerWidth <= 820) scrollTo({ top: 0 }); };
+  const t = before.every(r => r.t90 != null) ? before.reduce((a, r) => a + r.t90, 0) / before.length : null, b = el('button', 'plain', plan.fire ? 'Move the fire' : 'Start a fire'); b.type = 'button'; b.onclick = () => { $('setup').open = true; place(true); if (innerWidth <= 820) scrollTo({ top: 0 }); };
   $('stack').hidden = true; $('plan').hidden = false; $('plan').replaceChildren(el('div', 'test', '', el('p', '', t == null ? 'Some cars have no open way out, and nothing tested here fixes that.' : `9 in 10 cars get out of ${town.name} in ${long(t)}, and nothing tested makes a clear difference. Try a fire on the map, or more cars.`), b));
 }
 function gain(x) {
@@ -158,19 +159,23 @@ $('stack').onclick = async () => {
   finally { b.textContent = 'Stack them into one plan'; b.disabled = $('find').disabled = false; }
 };
 function showPlan() {
-  const last = full.steps.at(-1), mean90 = before.every(r => r.t90 != null) ? before.reduce((a, r) => a + r.t90, 0) / before.length : null, b = el('button', 'sign', ''), row = (a, v) => el('tr', '', '', el('td', '', a), el('td', '', v));
-  const at = x => badness(x.after, mean90 == null || x.minutes == null ? null : mean90 - x.minutes), won = full.days.filter(d => helps(d, d.s)).length;
+  const last = full.steps.at(-1), mean90 = before.every(r => r.t90 != null) ? before.reduce((a, r) => a + r.t90, 0) / before.length : null, b = el('button', 'steps', '');
+  // One bar per step. Its length is the share of cars met by fire, or the time until 9 in 10 are out.
+  const size = x => plan.fire ? x.after : x.minutes == null ? 1 : mean90 - x.minutes, most = plan.fire ? last.before : mean90 ?? 1, bar = (cls, part) => { const e = el('i', cls, ''); e.style.width = `${Math.min(1, part || 0) * 100}%`; return e; };
+  const step = (name, value, part, cls = '') => el('span', `step ${cls}`, '', el('span', '', name), el('b', '', value), bar('', part)), at = x => badness(x.after, mean90 == null || x.minutes == null ? null : mean90 - x.minutes);
   b.type = 'button'; b.setAttribute('aria-pressed', fix === full.fix); b.onclick = () => choose(fix === full.fix ? null : full.fix);
-  b.append(el('strong', '', full.fix.title), el('span', 'big', gain({ ...last, f: { carShare: 1 } })), el('table', '', '', row('Do nothing', badness(last.before, mean90)), ...full.steps.map(x => row(`+ ${x.f.title}${x.f.kind === 'road' ? ', all lanes out' : ''}`, at(x)))));
+  b.append(el('strong', '', gain({ ...last, f: { carShare: 1 } })), step('Do nothing', badness(last.before, mean90), 1, 'none'), ...full.steps.map(x => step(`+ ${x.f.title}${x.f.kind === 'road' ? ', all lanes out' : ''}`, at(x), size(x) / most)));
   const change = d => plan.fire ? `${Math.round(d.before * 100)}% → ${Math.round(d.after * 100)}%` : d.minutes == null ? 'unclear' : `${long(d.minutes).replace(/ minutes?$/, ' min')} sooner`;
-  const t = el('div', 'test', '', el('p', '', '', el('b', '', `Also helps on ${won} of ${full.days.length} other days`)), el('table', '', '', ...full.days.map(d => row(d.name, change(d)))));
-  const first = full.late[0], last3 = full.late.at(-1), gone = d => plan.fire && d.before - d.after < (first.before - first.after) / 2, l = el('div', 'test', '', el('p', '', '', el('b', '', gone(last3) ? 'It only works if people leave quickly' : 'If people are slower to leave')), el('table', '', '', ...full.late.map(d => row(`All set off within ${long(d.window).replace(/ minutes?$/, ' min')}`, change(d)))));
-  t.append(el('p', 'note', 'The plan never turns every main road outbound, so fire engines keep a lane in. Fire can still close it.')); $('plan').replaceChildren(b, l, t); $('plan').hidden = false;
+  const pair = (name, d) => el('div', 'pair', '', el('span', '', name), el('b', '', change(d)), ...(plan.fire ? [el('span', 'bars', '', bar('was', d.before), bar('now', d.after))] : []));
+  const first = full.late[0], last3 = full.late.at(-1), gone = d => plan.fire && d.before - d.after < (first.before - first.after) / 2, won = full.days.filter(d => helps(d, d.s)).length;
+  const late = el('div', 'test', '', el('h3', '', gone(last3) ? 'It only works if people leave quickly' : 'If people are slower to leave'), ...full.late.map(d => pair(`All set off within ${long(d.window).replace(/ minutes?$/, ' min')}`, d)));
+  const days = el('div', 'test', '', el('h3', '', `Also helps on ${won} of ${full.days.length} other days`), ...full.days.map(d => pair(d.name, d)), el('p', 'note', 'The plan never turns every main road outbound, so fire engines keep a lane in. Fire can still close it.'));
+  $('plan').replaceChildren(el('h3', '', full.fix.title), b, late, days, el('h3', '', 'Single changes')); $('plan').hidden = false;
 }
 function showFixes() {
   $('list').replaceChildren(...tried.slice(0, 10).map(x => {
     const li = document.createElement('li'), b = document.createElement('button'), add = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; e.textContent = text; b.append(e); };
-    b.type = 'button'; b.className = `sign ${helps(x, plan) ? x.f.kind : 'weak'}`; b.setAttribute('aria-pressed', fix === x.f);
+    b.type = 'button'; b.className = helps(x, plan) ? x.f.kind : 'weak'; b.setAttribute('aria-pressed', fix === x.f);
     add('strong', '', x.f.title); add('span', '', x.f.action); const good = helps(x, plan); add('span', 'gain', good ? gain(x) : 'No clear gain'); if (good && x.same) add('span', 'note', `As good as ${isFinite(x.same) ? Math.max(1, Math.round(x.same * 100)) : 'over 30'}% fewer cars.`); if (good) add('span', 'note', x.f.note);
     b.onclick = () => choose(fix === x.f ? null : x.f); li.append(b); return li;
   }));
@@ -190,41 +195,58 @@ function trace(c, xy) { c.moveTo(sx(xy[0]), sy(xy[1])); for (let i = 2; i < xy.l
 
 function drawRoads() {
   const c = rg; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.fillStyle = C.land; c.fillRect(0, 0, W, H); c.lineCap = c.lineJoin = 'round';
-  if (net.polygon) { c.beginPath(); for (const r of net.polygon) { r.forEach(([o, a], i) => { const [x, y] = geo.to(a, o); i ? c.lineTo(sx(x), sy(y)) : c.moveTo(sx(x), sy(y)); }); c.closePath(); } c.fillStyle = '#edf1e8'; c.fill('evenodd'); c.strokeStyle = '#a9b5a6'; c.lineWidth = 1.5; c.setLineDash([7, 5]); c.stroke(); c.setLineDash([]); }
+  if (ground) { const [s, w, n, e] = ground.box, [x0, y0] = geo.to(n, w), [x1, y1] = geo.to(s, e); c.imageSmoothingQuality = 'high'; c.drawImage(ground.canvas, sx(x0), sy(y0), (x1 - x0) * view.k, (y1 - y0) * view.k); }
+  if (net.polygon) { c.beginPath(); for (const r of net.polygon) { r.forEach(([o, a], i) => { const [x, y] = geo.to(a, o); i ? c.lineTo(sx(x), sy(y)) : c.moveTo(sx(x), sy(y)); }); c.closePath(); } c.fillStyle = '#ffffff4d'; c.fill('evenodd'); c.strokeStyle = '#1a1a1a8c'; c.lineWidth = 1.25; c.setLineDash([2, 5]); c.stroke(); c.setLineDash([]); }
   const pass = (pick, w, color) => { c.beginPath(); net.links.forEach((l, i) => { if (pick(l)) trace(c, geo[i].xy); }); c.lineWidth = w; c.strokeStyle = color; c.stroke(); };
   const z = Math.max(.7, Math.min(2.4, view.k * 12)), once = l => l.rev < 0 || l.a < l.b;
-  pass(l => !l.main && once(l), 1.5 * z, '#fff'); pass(l => l.main && once(l), 6 * z, '#98a596'); pass(l => l.main && once(l), 4.2 * z, '#fff');
-  if (fix) { const named = new Set([...(fix.patch.contraflow || []), ...(fix.patch.addLane || [])]); if (named.size) pass(l => named.has(l.name) && once(l), 5 * z, C.sign); if (geo.length > net.links.length) { c.beginPath(); trace(c, geo[net.links.length].xy); c.lineWidth = 9; c.strokeStyle = C.sign; c.stroke(); } }
+  pass(l => !l.main && once(l), 1.1 * z, '#ffffffc7'); pass(l => l.main && once(l), 5.4 * z, '#5d6660'); pass(l => l.main && once(l), 3.8 * z, '#fff');
+  if (fix) { const named = new Set([...(fix.patch.contraflow || []), ...(fix.patch.addLane || [])]); if (named.size) pass(l => named.has(l.name) && once(l), 6.4 * z, C.ink); arrows(c, fix.patch.contraflow || []); if (geo.length > net.links.length) { c.beginPath(); trace(c, geo[net.links.length].xy); c.lineWidth = 9; c.strokeStyle = C.ink; c.stroke(); } }
   drawSigns(); stale = false;
+}
+// White arrowheads along each road turned outbound, pointing the way its cars now go.
+function arrows(c, names) {
+  const on = new Set(names), put = []; c.lineWidth = 2; c.strokeStyle = '#fff';
+  net.links.forEach((l, i) => {
+    if (!on.has(l.name) || shown.backward.has(i) && l.rev >= 0) return; const { xy } = geo[i], m = (xy.length >> 2) * 2 || 2, x = sx(xy[m]), y = sy(xy[m + 1]); if (put.some(p => Math.hypot(p[0] - x, p[1] - y) < 30)) return; put.push([x, y]);
+    const a = Math.atan2(sy(xy[m + 1]) - sy(xy[m - 1]), sx(xy[m]) - sx(xy[m - 2])) + (shown.backward.has(i) ? Math.PI : 0), p = (r, t) => [x + Math.cos(a + t) * r, y + Math.sin(a + t) * r]; c.beginPath(); c.moveTo(...p(4, 2.4)); c.lineTo(...p(3, 0)); c.lineTo(...p(4, -2.4)); c.stroke();
+  });
 }
 function drawSigns() {
   const c = sg; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H); c.lineJoin = 'round';
   // Names go on the longest stretch of each main road, skipping any that would overlap.
   const longest = new Map(), taken = []; net.links.forEach((l, i) => { if (l.main && l.name !== 'unnamed road' && l.len > (longest.get(l.name)?.len || 150)) longest.set(l.name, { len: l.len, i }); });
   const free = b => taken.every(t => b[0] > t[2] || b[2] < t[0] || b[1] > t[3] || b[3] < t[1]);
-  exitBoxes = []; c.textBaseline = 'middle'; c.font = '800 13px Overpass, sans-serif';
+  exitBoxes = []; c.textBaseline = 'middle'; c.font = '700 13px Archivo, sans-serif';
   for (const x of usedExits()) {
-    const n = x.nodes[0]; let [px, py] = geo.to(net.lat[n], net.lon[n]); const label = `${x.name}`, w = c.measureText(label).width + 16, wide = innerWidth > 820;
-    const lo = wide ? 334 : 6, hi = W - (wide ? 320 : 6) - w, bottom = H - (wide ? 190 : 14); px = Math.max(lo, Math.min(hi, sx(px) - w / 2)); py = Math.max(18, Math.min(bottom, sy(py)));
+    const n = x.nodes[0]; let [px, py] = geo.to(net.lat[n], net.lon[n]); const label = x.name, w = c.measureText(label).width + 18;
+    const lo = 10, hi = W - 10 - w, bottom = H - (innerWidth > 820 ? $('credit').offsetHeight + 18 : 16); px = Math.max(lo, Math.min(hi, sx(px) - w / 2)); py = Math.max(18, Math.min(bottom, sy(py)));
     const shut = plan.closedExits.includes(x.id); let b = [px, py - 12, px + w, py + 12]; for (let k = 0; k < 12 && !free(b); k++) { py += py > H / 2 ? -26 : 26; b = [px, py - 12, px + w, py + 12]; }
-    if (!free(b)) continue; taken.push(b); exitBoxes.push({ b, id: x.id }); c.beginPath(); c.roundRect(b[0], b[1], w, 24, 5); c.fillStyle = shut ? '#cbd2c7' : C.sign; c.fill(); c.fillStyle = shut ? C.soft : '#fff'; c.fillText(label, px + 8, py + 1.5);
-    if (shut) { c.fillRect(px + 8, py, w - 16, 1.5); }
+    if (!free(b)) continue; taken.push(b); exitBoxes.push({ b, id: x.id }); c.beginPath(); c.rect(b[0], b[1], w, 24); c.fillStyle = shut ? '#ffffffd9' : C.ink; c.fill(); c.fillStyle = shut ? C.soft : '#fff'; c.fillText(label, px + 9, py + 1);
+    if (shut) { c.fillRect(px + 9, py, w - 18, 1.5); }
   }
-  c.font = '600 12px Overpass, sans-serif'; c.textAlign = 'center';
-  for (const [name, { i }] of [...longest].sort((a, b) => b[1].len - a[1].len)) { const { xy } = geo[i], m = (xy.length >> 2) * 2, x = sx(xy[m]), y = sy(xy[m + 1]), w = c.measureText(name).width / 2 + 4, b = [x - w, y - 9, x + w, y + 9]; if (x < 0 || y < 0 || x > W || y > H || !free(b)) continue; taken.push(b); c.lineWidth = 3.5; c.strokeStyle = '#ffffffd9'; c.strokeText(name, x, y); c.fillStyle = C.ink; c.fillText(name, x, y); }
+  c.font = '600 12px Archivo, sans-serif'; c.textAlign = 'center';
+  for (const [name, { i }] of [...longest].sort((a, b) => b[1].len - a[1].len)) { const { xy } = geo[i], m = (xy.length >> 2) * 2, x = sx(xy[m]), y = sy(xy[m + 1]), w = c.measureText(name).width / 2 + 4, b = [x - w, y - 9, x + w, y + 9]; if (x < 0 || y < 0 || x > W || y > H || !free(b)) continue; taken.push(b); c.lineWidth = 3.5; c.strokeStyle = '#ffffffe6'; c.strokeText(name, x, y); c.fillStyle = C.ink; c.fillText(name, x, y); }
   c.textAlign = 'left';
 }
 
 function drawFire() {
   const f = plan.fire; if (!f) return; const [ox, oy] = geo.to(f.lat, f.lon), age = T - (f.start || 0) * 60;
   const oval = sec => { g.beginPath(); for (let i = 0; i < 90; i++) { const u = i / 45 - 1, a = f.toward * Math.PI / 180 + Math.sign(u) * Math.abs(u) ** 3 * Math.PI, d = fireSpeed(f, a) * Math.max(0, sec); g.lineTo(sx(ox + Math.sin(a) * d), sy(oy - Math.cos(a) * d)); } g.closePath(); };
-  if (age > 0) { oval(age); g.fillStyle = '#e8590c5e'; g.fill(); g.lineWidth = 3; g.strokeStyle = C.fire; g.stroke(); if (age > BURN) { oval(age - BURN); g.fillStyle = '#3a302a52'; g.fill(); } }
+  if (age > 0) {
+    const reach = fireSpeed(f, f.toward * Math.PI / 180) * age * view.k, a = f.toward * Math.PI / 180, x = sx(ox), y = sy(oy), heat = g.createLinearGradient(x, y, x + Math.sin(a) * reach, y - Math.cos(a) * reach); heat.addColorStop(0, '#17110fd0'); heat.addColorStop(.6, '#2e1711c4'); heat.addColorStop(1, '#6e220aa8');
+    oval(age); g.fillStyle = heat; g.fill(); g.lineWidth = 11; g.strokeStyle = '#ff7a1a59'; g.stroke(); g.lineWidth = 2.5; g.strokeStyle = '#ff5a0a'; g.stroke(); if (age > BURN) { oval(age - BURN); g.fillStyle = '#0a080766'; g.fill(); }
+  }
   const x = sx(ox), y = sy(oy), a = f.toward * Math.PI / 180, dx = Math.sin(a), dy = -Math.cos(a);
-  g.lineWidth = 4; g.strokeStyle = C.ink; g.beginPath(); g.moveTo(x, y); g.lineTo(x + dx * 42, y + dy * 42); g.moveTo(x + dx * 42 - (dx + dy * .7) * 12, y + dy * 42 - (dy - dx * .7) * 12); g.lineTo(x + dx * 42, y + dy * 42); g.lineTo(x + dx * 42 - (dx - dy * .7) * 12, y + dy * 42 - (dy + dx * .7) * 12); g.stroke();
-  g.beginPath(); g.arc(x, y, 8, 0, 7); g.fillStyle = C.fire; g.fill(); g.lineWidth = 2; g.stroke();
+  g.lineCap = g.lineJoin = 'round'; for (const [w, color] of [[8, '#fff'], [3.5, C.ink]]) { g.lineWidth = w; g.strokeStyle = color; g.beginPath(); g.moveTo(x, y); g.lineTo(x + dx * 42, y + dy * 42); g.moveTo(x + dx * 42 - (dx + dy * .7) * 12, y + dy * 42 - (dy - dx * .7) * 12); g.lineTo(x + dx * 42, y + dy * 42); g.lineTo(x + dx * 42 - (dx - dy * .7) * 12, y + dy * 42 - (dy + dx * .7) * 12); g.stroke(); }
+  g.beginPath(); g.arc(x, y, 8, 0, 7); g.fillStyle = '#ff5a0a'; g.fill(); g.lineWidth = 2.5; g.strokeStyle = '#fff'; g.stroke();
 }
 
-const spots = [[], [], []];
+const spots = [[], [], []], dots = new Map();
+// A car is a round dot with a pale rim, drawn once and stamped thousands of times.
+function dot(color, s) {
+  const key = color + s.toFixed(1) + dpr; if (dots.has(key)) return dots.get(key); const d = document.createElement('canvas'), x = d.getContext('2d'), r = s / 2 * dpr, m = Math.ceil(2 * r + 2.4 * dpr); d.width = d.height = m;
+  x.beginPath(); x.arc(m / 2, m / 2, r + .8 * dpr, 0, 7); x.fillStyle = color === C.fire ? '#2a0f04' : '#ffffffd9'; x.fill(); x.beginPath(); x.arc(m / 2, m / 2, r, 0, 7); x.fillStyle = color; x.fill(); dots.set(key, d); return d;
+}
 function drawCars() {
   const { from, link, time, exposedAt } = shown.trips, nBase = net.links.length; let moving = 0, stuck = 0, hot = 0; for (const s of spots) s.length = 0;
   for (let c = 0; c < shown.n; c++) {
@@ -236,7 +258,7 @@ function drawCars() {
     slow ? stuck++ : moving++; let i = 1; while (i < q.cum.length - 1 && q.cum[i] < d) i++;
     const r = (d - q.cum[i - 1]) / (q.cum[i] - q.cum[i - 1] || 1), j = 2 * i; spots[met ? 2 : slow ? 1 : 0].push(sx(q.xy[j - 2] + (q.xy[j] - q.xy[j - 2]) * r), sy(q.xy[j - 1] + (q.xy[j + 1] - q.xy[j - 1]) * r));
   }
-  const s = Math.max(2.4, Math.min(6, view.k * 45)); [C.move, C.jam, C.fire].forEach((color, k) => { g.fillStyle = color; const p = spots[k]; for (let i = 0; i < p.length; i += 2) g.fillRect(p[i] - s / 2, p[i + 1] - s / 2, s, s); });
+  const s = Math.max(3.4, Math.min(7, view.k * 50)); [C.move, C.jam, C.fire].forEach((color, k) => { const p = spots[k], d = dot(color, s), w = d.width / dpr; for (let i = 0; i < p.length; i += 2) g.drawImage(d, p[i] - w / 2, p[i + 1] - w / 2, w, w); });
   $('moving').value = num(moving); $('jammed').value = num(stuck); $('hot').value = `${Math.round(hot / Math.max(1, shown.n) * 100)}%`;
 }
 const outBy = (a, t) => { let lo = 0, hi = a.length; while (lo < hi) { const m = lo + hi >> 1; a[m] <= t ? lo = m + 1 : hi = m; } return lo; };
@@ -245,9 +267,9 @@ const stamp = s => { const m = Math.floor(s / 60); return town.clock != null ? n
 function drawChart() {
   const c = $('chart'), r = c.getBoundingClientRect(), x = c.getContext('2d'); if (!r.width) return; c.width = r.width * dpr; c.height = r.height * dpr; x.setTransform(dpr, 0, 0, dpr, 0, 0);
   const end = span(), top = 4, h = r.height - 20, line = q => { x.beginPath(); for (let i = 0; i <= 200; i++) { const t = i / 200 * end; x.lineTo(i / 200 * r.width, top + h - h * outBy(q.outT, t) / Math.max(1, q.n)); } };
-  x.fillStyle = '#e8ede3'; x.fillRect(0, top, r.width, h); line(shown); x.lineTo(r.width, top + h); x.lineTo(0, top + h); x.fillStyle = '#0067472e'; x.fill(); line(shown); x.lineWidth = 2.5; x.strokeStyle = C.sign; x.stroke();
+  x.fillStyle = '#f0f1ed'; x.fillRect(0, top, r.width, h); line(shown); x.lineTo(r.width, top + h); x.lineTo(0, top + h); x.fillStyle = '#1d4e8926'; x.fill(); line(shown); x.lineWidth = 2.5; x.strokeStyle = C.move; x.stroke();
   if (shown !== base) { line(base); x.setLineDash([6, 5]); x.strokeStyle = C.ink; x.lineWidth = 2; x.stroke(); x.setLineDash([]); }
-  x.font = '600 12px Overpass, sans-serif'; x.fillStyle = C.soft; x.fillText('Cars out of town', 10, top + 14);
+  x.font = '600 12px Archivo, sans-serif'; x.fillStyle = C.soft; if (h > 45) x.fillText('Cars out of town', 10, top + 14);
   if (shown.t90) { const p = shown.t90 * 60 / end * r.width, s = `9 in 10 out: ${stamp(shown.t90 * 60)}`; x.fillStyle = C.ink; x.fillRect(p, top, 1.5, h); x.fillText(s, Math.max(0, Math.min(r.width - x.measureText(s).width, p - x.measureText(s).width / 2)), r.height - 3); }
   drawChart.end = end; drawChart.img = c;
 }
@@ -286,6 +308,7 @@ map.onpointerup = map.onpointercancel = e => {
 };
 map.addEventListener('wheel', e => { e.preventDefault(); if (net) zoom(Math.exp(-e.deltaY * .0015), ...at(e)); }, { passive: false });
 map.onkeydown = e => { const s = 60 / view.k, m = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key]; if (m) { view.x += m[0]; view.y += m[1]; stale = true; } else if (e.key === '+' || e.key === '=') zoom(1.25, W / 2, H / 2); else if (e.key === '-') zoom(.8, W / 2, H / 2); else if (e.key === 'Escape') place(false); else return; e.preventDefault(); };
+document.fonts?.load('700 13px Archivo').then(() => { stale = true; if (shown) drawChart(); });
 addEventListener('resize', () => { if (net) fit(); });
 new ResizeObserver(() => { if (shown) drawChart(); }).observe($('chartWrap'));
 document.fonts?.ready.then(() => { stale = true; if (shown) drawChart(); });

@@ -39,5 +39,5 @@ For planning ahead only. In an emergency, follow official orders. Car counts, la
 - Plain JavaScript, Canvas and Web Workers. No libraries.
 - Roads © OpenStreetMap contributors (ODbL), through the Overpass and Nominatim services. Town populations from Wikidata when the map has none.
 - NIST Technical Note 2252 for the Paradise record.
-- The Overpass typeface.
+- The Archivo typeface (SIL Open Font License), and shaded relief from the public Terrain Tiles on AWS.
 - Claude Code helped write the code, tests and text.
