@@ -5,6 +5,7 @@ const CAR_SPACE = 7.5;        // metres of lane per queued car
 const REROUTE = 120;          // drivers re-choose their route this often, seconds
 const UNSTICK = 300;          // a blocked car squeezes through after this long; stops circular jams from locking for ever
 export const BURN = 3600;            // nobody can enter a road for this long after fire reaches it; cars already on it drive on
+const REVERSED = 2 / 3;       // a lane turned round carries less than a normal one: wrong-side signs, blocked turns, merging at each end
 const MAX_T = 24 * 3600;
 const LONG_THIN = 3;          // fire ellipse length to width
 
@@ -52,7 +53,7 @@ function route(nNodes, links, into, isExit, shut, dist, next) {
 }
 
 export function simulate(net, scenario = {}) {
-  const s = { cars: net.cars, window: 30, waves: false, contraflow: [], addLane: [], newLinks: [], closedExits: [], fire: null, burn: BURN, capacity: 1, seed: 1, record: false, ...scenario };
+  const s = { cars: net.cars, window: 30, waves: false, contraflow: [], addLane: [], newLinks: [], closedExits: [], fire: null, burn: BURN, capacity: 1, reversed: REVERSED, seed: 1, record: false, ...scenario };
   const nNodes = net.lat.length, random = rng(s.seed), dt = 2;
   const links = net.links.map(l => ({ ...l, perLane: l.perLane * s.capacity }));
   for (const { a, b } of s.newLinks) {
@@ -82,13 +83,13 @@ export function simulate(net, scenario = {}) {
   }
   links.forEach((l, i) => {
     if (l.rev >= 0 || far[l.b] <= far[l.a] || !s.contraflow.includes(l.name)) return;
-    into[l.b].splice(into[l.b].indexOf(i), 1); [l.a, l.b] = [l.b, l.a]; into[l.b].push(i); flipped.push(i);
+    into[l.b].splice(into[l.b].indexOf(i), 1); [l.a, l.b] = [l.b, l.a]; into[l.b].push(i); flipped.push(i); l.perLane *= s.reversed;
   });
   for (const l of links) if (outbound(l)) {
-    if (s.contraflow.includes(l.name) && l.rev >= 0) { l.lanes += links[l.rev].lanes; links[l.rev].lanes = 0; }
+    if (s.contraflow.includes(l.name) && l.rev >= 0) { l.turned = links[l.rev].lanes; links[l.rev].lanes = 0; }
     if (s.addLane.includes(l.name)) l.lanes++;
   }
-  for (const l of links) { l.rate = l.perLane * l.lanes / 3600; l.room = Math.max(2, l.len * l.lanes / CAR_SPACE); }
+  for (const l of links) { const turned = l.turned || 0; l.rate = l.perLane * (l.lanes + turned * s.reversed) / 3600; l.room = Math.max(2, l.len * (l.lanes + turned) / CAR_SPACE); }
 
   // Cars are spread along residential streets by length.
   const total = net.homes.reduce((x, h) => x + h.w, 0), n = total ? Math.round(s.cars) : 0, home = new Int32Array(n), leave = new Float64Array(n);
@@ -113,7 +114,7 @@ export function simulate(net, scenario = {}) {
     l.q.push([t + l.len / l.v, c, t]); log(c, l.id);
   };
   links.forEach((l, i) => { l.id = i; });
-  const leaveTown = (c, node) => { outT.push(t); byExit[exitOf.get(node)] = (byExit[exitOf.get(node)] || 0) + 1; log(c, -1); };
+  const outCar = [], leaveTown = (c, node) => { outT.push(t); outCar.push(c); byExit[exitOf.get(node)] = (byExit[exitOf.get(node)] || 0) + 1; log(c, -1); };
   const expose = c => { if (exposedAt[c] === Infinity) { exposedAt[c] = t; exposed++; } };
 
   for (; outT.length < n && t < MAX_T; t += dt) {
@@ -155,8 +156,10 @@ export function simulate(net, scenario = {}) {
 
   const at = q => outT.length >= n * q && n ? outT[Math.min(outT.length - 1, Math.ceil(n * q) - 1)] / 60 : null;
   const roads = {}; for (const l of links) if (l.delay > 0) roads[l.name] = (roads[l.name] || 0) + l.delay / 3600;
+  // A car met by fire that also never gets out is one car, not two.
+  let hit = 0; const got = new Uint8Array(n); for (const c of outCar) got[c] = 1; for (let c = 0; c < n; c++) if (!got[c] || exposedAt[c] < Infinity) hit++;
   const result = {
-    n, out: outT.length, exposed, stranded: n - outT.length, t50: at(.5), t90: at(.9), last: outT.length ? outT.at(-1) / 60 : null, end: t / 60,
+    n, out: outT.length, exposed, hit, stranded: n - outT.length, t50: at(.5), t90: at(.9), last: outT.length ? outT.at(-1) / 60 : null, end: t / 60,
     outT, byExit, flipped, roads: Object.entries(roads).map(([name, hours]) => ({ name, hours })).sort((a, b) => b.hours - a.hours), peakDist,
   };
   if (s.record) result.trips = { ...pack(n, recC, recL, recT), exposedAt };

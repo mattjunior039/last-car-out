@@ -19,6 +19,23 @@ export function inPolygon(rings, lat, lon) {
   return inside;
 }
 
+// Mappers often leave the lane count off a stretch in the middle of a wide road. Read as one lane, it becomes a jam that is not there.
+// So a run of such stretches takes the smaller count from the two ends it joins. A run that joins only one is left alone: the road may really narrow.
+function gapLanes(ways) {
+  const each = w => { const n = parseInt(w.tags.lanes); return !n ? 0 : w.tags.oneway === 'yes' || w.tags.oneway === '-1' ? n : Math.max(1, Math.floor(n / 2)); };
+  const roads = new Map(), found = new Map();
+  for (const w of ways) if (BIG.test(w.tags.highway) && w.tags.name) roads.has(w.tags.name) ? roads.get(w.tags.name).push(w) : roads.set(w.tags.name, [w]);
+  for (const road of roads.values()) {
+    const at = new Map(), seen = new Set(); for (const w of road) for (const n of w.nodes) at.has(n) ? at.get(n).push(w) : at.set(n, [w]);
+    for (const first of road) {
+      if (each(first) || seen.has(first)) continue; const run = [first], ends = new Set(); seen.add(first);
+      for (const w of run) for (const n of w.nodes) for (const o of at.get(n)) if (each(o)) ends.add(o); else if (!seen.has(o)) { seen.add(o); run.push(o); }
+      if (ends.size > 1) { const lanes = Math.min(...[...ends].map(each)); for (const w of run) found.set(w, lanes); }
+    }
+  }
+  return found;
+}
+
 // bbox = [south, west, north, east]. Main roads that run past it are the ways out.
 export function buildNetwork(osm, { bbox, polygon = null, cars = 0, name = '' }) {
   const pos = new Map(), ways = [];
@@ -26,7 +43,7 @@ export function buildNetwork(osm, { bbox, polygon = null, cars = 0, name = '' })
     if (e.type === 'node') pos.set(e.id, e);
     else if (e.type === 'way' && e.nodes?.length > 1 && e.tags?.highway) ways.push(e);
   }
-  const uses = new Map();
+  const gap = gapLanes(ways), uses = new Map();
   for (const w of ways) w.nodes.forEach((n, i) => uses.set(n, (uses.get(n) || 0) + (i === 0 || i === w.nodes.length - 1 ? 2 : 1)));
 
   const index = new Map(), lat = [], lon = [], links = [], homes = new Map(), big = new Set();
@@ -44,7 +61,7 @@ export function buildNetwork(osm, { bbox, polygon = null, cars = 0, name = '' })
     const t = w.tags, main = BIG.test(t.highway), [v, perLane] = kind(t.highway);
     const back = t.oneway === '-1', oneWay = back || t.oneway === 'yes' || t.junction === 'roundabout' || /^motorway/.test(t.highway);
     // No lane count listed: two each way on a divided main road, one each way otherwise.
-    const total = parseInt(t.lanes) || (oneWay && !/^(motorway|trunk|primary|secondary)$/.test(t.highway) ? 1 : 2);
+    const total = parseInt(t.lanes) || gap.get(w) * (oneWay ? 1 : 2) || (oneWay && !/^(motorway|trunk|primary|secondary)$/.test(t.highway) ? 1 : 2);
     const fwd = oneWay ? total : parseInt(t['lanes:forward']) || Math.max(1, Math.floor(total / 2));
     const rev = oneWay ? 0 : parseInt(t['lanes:backward']) || Math.max(1, Math.floor(total / 2));
     let ids = w.nodes.filter(n => pos.has(n));
@@ -59,7 +76,7 @@ export function buildNetwork(osm, { bbox, polygon = null, cars = 0, name = '' })
       if (HOMES.test(t.highway) && inTown(mid[0], mid[1])) for (const n of [a, b]) homes.set(n, (homes.get(n) || 0) + len / 2);
       if (main) big.add(a).add(b);
       if (a !== b) {
-        const l = { a, b, len: Math.max(len, 1), v, perLane, lanes: fwd, name: t.name || t.ref || 'unnamed road', main, pts, rev: -1 };
+        const l = { a, b, len: Math.max(len, 1), v, perLane, lanes: fwd, name: t.name || t.ref?.replaceAll(';', ' / ') || 'unnamed road', main, pts, rev: -1 };
         links.push(l);
         if (rev) { l.rev = links.length; links.push({ ...l, a: b, b: a, lanes: rev, pts: [...pts].reverse(), rev: links.length - 1 }); }
       }

@@ -9,6 +9,10 @@ button{cursor:pointer}
 #map{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
 #map.placing{cursor:crosshair}
 
+#loading{position:fixed;z-index:2;left:50%;top:38%;transform:translate(-50%,-50%);width:min(340px,calc(100% - 40px));margin:0;font-size:19px;font-weight:800;line-height:1.3}
+#loading[hidden]{display:none}
+#outWrap small,#outWrap small output{font-size:14px;font-weight:400}
+
 /* The panels are guide signs: green sheet, white inset border, big plain words. */
 .sign{background:var(--sign);color:#fff;border-radius:14px;padding:18px 18px 16px;box-shadow:inset 0 0 0 4px var(--sign),inset 0 0 0 6px #fff}
 #panel{position:fixed;left:var(--gap);top:var(--gap);width:312px;max-height:calc(100% - 172px);display:flex;flex-direction:column;border-radius:14px;background:var(--paper);overflow:auto;box-shadow:0 2px 0 #0002}
@@ -20,6 +24,7 @@ h1{font-size:40px;font-weight:800;line-height:1;letter-spacing:-.01em;margin:4px
 #search button{border:2px solid #fff;border-radius:6px;background:none;font-weight:800;padding:6px 14px 4px}
 #saved{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:10px}
 #saved button{background:none;border:0;padding:4px 0 2px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+#more{margin:8px 0 0!important}#more a{color:#fff;font-weight:600;text-underline-offset:3px}
 #saved [aria-current=true]{text-decoration-thickness:3px}
 .controls{padding:12px 18px 14px;display:grid;gap:12px}
 .controls p{margin:0}
@@ -51,8 +56,8 @@ a{color:var(--sign-deep)}
 progress{width:100%;height:10px;accent-color:var(--sign)}
 #stack{border:0;border-radius:14px;background:var(--ink);color:#fff;font-weight:800;font-size:18px;padding:14px 12px 11px;box-shadow:inset 0 0 0 3px var(--ink),inset 0 0 0 5px #ffb703}
 #stack:disabled{opacity:.65;cursor:progress}
-#plan button{width:100%;text-align:left;border:0;background:var(--ink);box-shadow:inset 0 0 0 4px var(--ink),inset 0 0 0 6px #ffb703;color:#fff}
-#plan button[aria-pressed=true]{outline:5px solid #ffb703;outline-offset:-1px}
+#plan>button{width:100%;text-align:left;border:0;background:var(--ink);box-shadow:inset 0 0 0 4px var(--ink),inset 0 0 0 6px #ffb703;color:#fff}
+#plan>button[aria-pressed=true]{outline:5px solid #ffb703;outline-offset:-1px}
 #plan strong{display:block;font-size:20px;line-height:1.1}
 #plan .big{display:block;font-size:17px;font-weight:800;margin:4px 0 8px;color:#ffd166}
 #plan table{width:100%;border-collapse:collapse;font-size:14px}
@@ -88,8 +93,11 @@ progress{width:100%;height:10px;accent-color:var(--sign)}
   html,body{height:auto}
   body{overflow:auto;display:flex;flex-direction:column}
   #map{position:static;height:50vh;flex:none}
-  #panel,#fixes,#time,#credit{position:static;width:auto;max-height:none;margin:10px 10px 0;flex:none}
-  #time{height:166px;order:1}#fixes{order:2}#panel{order:3}#credit{order:4;margin-bottom:10px}
+  #panel{display:contents}
+  #panel .sign{order:-1;border-radius:14px}#panel .controls{order:3;background:var(--paper);border-radius:14px}
+  #panel .sign,#panel .controls,#fixes,#time,#credit{position:static;width:auto;max-height:none;margin:10px 10px 0;flex:none}
+  #panel .sign{margin-bottom:10px}
+  #time{height:166px;order:1}#fixes{order:2}#credit{order:4;margin-bottom:10px}
   #outWrap{margin-left:0}
 }
 #chartWrap::after{content:"";position:absolute;top:4px;bottom:16px;left:calc(var(--at,0)*100%);width:3px;margin-left:-1px;background:var(--ink);pointer-events:none}

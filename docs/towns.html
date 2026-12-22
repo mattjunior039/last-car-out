@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Way Out: how long towns take to empty</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
+<style>body{font:17px/1.55 Overpass,Arial,sans-serif;color:#16211c;background:#fbfcf9;max-width:44rem;margin:0 auto;padding:24px 18px 60px}h1{background:#006747;color:#fff;border-radius:14px;padding:22px;line-height:1.1;box-shadow:inset 0 0 0 4px #006747,inset 0 0 0 6px #fff}h2{margin-top:2em}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:8px 14px 8px 0;border-bottom:1px solid #c3ccc0}a{color:#004d35}</style>
+<style>body{max-width:58rem}p,ul{max-width:44rem}td,th{font-variant-numeric:tabular-nums}th:nth-child(5),th:nth-child(6){width:9.5rem}td:nth-child(5),td:nth-child(6){white-space:nowrap}.bar{display:block;height:9px;border-radius:3px;background:#b3123f;margin-top:4px}.bar.plan{background:#006747}</style>
+<h1>How long would it take to empty?</h1>
+<p>We ran the same test on <span id="count">every saved town</span>. No fire, and everyone sets off within an hour. The time is when 9 in 10 cars are past the edge of town. Nobody can clear faster than about 54 minutes, because that is when the ninth car in ten sets off. Anything longer is traffic.</p>
+<p id="found"></p>
+<div class="scroll"><table><thead><tr><th>Town<th>Cars<th>Ways out used<th>Busiest road out<th>9 in 10 out<th>With the best plan</tr></thead><tbody id="rows"></tbody></table></div>
+<h2>Read this first</h2>
+<ul><li>These are estimates for comparing towns, not forecasts for any one of them. Car counts come from population, at 0.57 cars per person, so visitors are missed. That matters in resort towns. Pacific Palisades has no population on the map, so its 12,000 cars and its outline are our guesses.</li>
+<li>Lane counts are whatever OpenStreetMap lists, except on two Paradise roads where we used the federal report. Where the map lists none, we assume one lane each way on ordinary roads.</li>
+<li>Los Alamos is the least certain. Its jam is inside town, on Diamond Drive, and its time fell from 5 h 28 min to about 4 h when we filled in lane counts missing from the map.</li>
+<li>Traffic beyond the edge of town is not modelled.</li>
+<li>The towns were picked from memory as small places in or beside fire country. This is not a complete list, and leaving a town out says nothing about it.</li></ul>
+<p><a href="../">Back to the map</a></p>
+<script type="module">
+const list = await (await fetch('../data/towns.json')).json(), $ = id => document.getElementById(id), most = Math.max(...list.map(t => t.minutes));
+const time = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`, cell = (text, bar, cls) => { const td = document.createElement('td'); td.textContent = text; if (bar) { const b = document.createElement('span'); b.className = 'bar ' + cls; b.style.width = `${bar / most * 100}%`; td.append(b); } return td; };
+$('count').textContent = `${list.length} towns`; const helped = list.filter(t => t.planMinutes != null).length; $('found').textContent = `In ${helped} of them, changes made on the day got people out sooner. In the other ${list.length - helped}, we found no clear gain, because the roads were already keeping up.`;
+for (const t of list) { const tr = document.createElement('tr'), name = cell(''), a = document.createElement('a'); a.href = `../#${t.id}`; a.textContent = `${t.name}, ${t.query.split(', ').at(-1)}`; name.append(a);
+  tr.append(name, cell(t.cars.toLocaleString('en-US')), cell(t.ways), cell(`${t.busiest}, ${t.share}%`), cell(time(t.minutes), t.minutes, ''), t.planMinutes == null ? cell('No clear gain') : cell(time(t.planMinutes), t.planMinutes, 'plan')); $('rows').append(tr); }
+</script></html>

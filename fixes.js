@@ -54,7 +54,7 @@ const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
 // Same seed against same seed, so luck in who leaves when cancels out.
 export function compare(base, tried) {
   // As a share of cars, so a plan with fewer cars gets no credit just for having fewer to count.
-  const share = r => r.n ? (r.exposed + r.stranded) / r.n : 0, saved = tried.map((r, i) => (share(base[i]) - share(r)) * base[i].n);
+  const share = r => r.n ? r.hit / r.n : 0, saved = tried.map((r, i) => (share(base[i]) - share(r)) * base[i].n);
   const mins = tried.map((r, i) => r.t90 != null && base[i].t90 != null ? base[i].t90 - r.t90 : null);
   const ok = mins.every(m => m != null);
   return { saved: Math.round(mean(saved)), savedLow: Math.min(...saved), before: mean(base.map(share)), after: mean(tried.map(share)), minutes: ok ? mean(mins) : null, low: ok ? Math.min(...mins) : null, high: ok ? Math.max(...mins) : null };
@@ -80,7 +80,7 @@ export function combine(steps) {
 }
 
 // Adds the most useful change, then the next most useful given that one, and stops when nothing helps.
-// Only steps a town could take on the day, and always leaving one road open for fire engines to come in.
+// Only steps that need no building work, and never every road outbound, so fire engines keep a lane in. Fire can still close it.
 export async function buildPlan(net, s, before, each, most = 4) {
   const open = net.exits.filter(x => !(s.closedExits || []).includes(x.id) && x.nodes.some(n => net.links.some(l => l.a === n && l.lanes > 0)));
   const engines = f => open.some(x => !f.patch.contraflow?.includes(x.name));
@@ -93,10 +93,13 @@ export async function buildPlan(net, s, before, each, most = 4) {
   return steps.length ? { fix: combine(steps), steps: log } : null;
 }
 
-// Days that go worse than expected. A plan that only works on the day it was made for is not much of a plan.
+// The same plan when people take longer to set off: past some point the fire arrives first and no road change can help.
+export const slower = s => [1, 2, 3].map(k => ({ window: s.window * k, scenario: { ...s, window: s.window * k } }));
+
+// Days that differ from the one the plan was made for, most of them worse.
 export function badDays(s, base) {
   const busiest = Object.entries(base.byExit).sort((a, b) => b[1] - a[1])[0]?.[0], fire = p => ({ fire: { ...s.fire, ...p } });
-  return [['1 in 5 more cars', { cars: Math.round(s.cars * 1.2) }], ['Every road carries 20% less', { capacity: .8 }], ['Everyone leaves in half the time', { window: s.window / 2 }],
+  return [['1 in 5 more cars', { cars: Math.round(s.cars * 1.2) }], ['Every road carries 20% less', { capacity: .8 }],
     ...(Object.keys(base.byExit).length > 1 ? [[`${busiest.split(',')[0]} is blocked`, { closedExits: [...(s.closedExits || []), busiest] }]] : []),
     ...(s.fire ? [['The fire spreads 25% faster', fire({ kmh: s.fire.kmh * 1.25 })], ['The wind turns 15° one way', fire({ toward: s.fire.toward - 15 })], ['The wind turns 15° the other way', fire({ toward: s.fire.toward + 15 })]] : [])]
     .map(([name, patch]) => ({ name, scenario: { ...s, ...patch } }));

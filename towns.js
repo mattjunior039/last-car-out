@@ -37,10 +37,13 @@ export async function fetchRoads(bbox) {
   // The public servers are often full for a few seconds, and mirrors send error pages marked 200, so go round again.
   for (let round = 0; round < 4; round++) {
     if (round) await new Promise(r => setTimeout(r, 4000 * round));
-    for (const url of MAPS) try {
-      const r = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: q }), signal: AbortSignal.timeout(45000) });
-      if (r.ok) return slim(await r.json());
-    } catch { /* try the next server */ }
+    // Ask the second server only if the first has not answered in 8 seconds, and stop the slower one.
+    const stop = new AbortController(), ask = async (url, wait) => {
+      if (wait) await new Promise(r => setTimeout(r, wait)); if (stop.signal.aborted) throw 0;
+      const r = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: q }), signal: AbortSignal.any([stop.signal, AbortSignal.timeout(45000)]) });
+      if (!r.ok) throw new Error(r.status); return slim(await r.json());
+    };
+    try { const got = await Promise.any(MAPS.map((url, i) => ask(url, i * 8000))); stop.abort(); return got; } catch { /* both failed: go round again */ }
   }
   throw new Error('The road map servers are busy. Try again in a minute, or pick a saved town.');
 }

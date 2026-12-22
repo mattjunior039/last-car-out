@@ -1,0 +1,398 @@
+[
+ {
+  "id": "los-alamos-new-mexico",
+  "query": "Los Alamos, New Mexico",
+  "name": "Los Alamos",
+  "cars": 7500,
+  "guessed": false,
+  "minutes": 244,
+  "ways": 2,
+  "busiest": "NM 502",
+  "share": 57,
+  "plan": [
+   "Take fewer cars",
+   "Diamond Drive, all lanes out"
+  ],
+  "planMinutes": 146
+ },
+ {
+  "id": "lake-arrowhead-california",
+  "query": "Lake Arrowhead, California",
+  "name": "Lake Arrowhead",
+  "cars": 7100,
+  "guessed": false,
+  "minutes": 149,
+  "ways": 3,
+  "busiest": "Rim of the World Highway",
+  "share": 34,
+  "plan": [
+   "Take fewer cars",
+   "Rim of the World Highway, all lanes out",
+   "Kuffel Canyon Road, all lanes out"
+  ],
+  "planMinutes": 82
+ },
+ {
+  "id": "prescott-arizona",
+  "query": "Prescott, Arizona",
+  "name": "Prescott",
+  "cars": 26100,
+  "guessed": false,
+  "minutes": 147,
+  "ways": 9,
+  "busiest": "Prescott–Flagstaff Highway",
+  "share": 28,
+  "plan": [
+   "Take fewer cars",
+   "Iron Springs Road, all lanes out"
+  ],
+  "planMinutes": 103
+ },
+ {
+  "id": "paradise",
+  "query": "Paradise, Butte County, California",
+  "name": "Paradise",
+  "cars": 15000,
+  "guessed": false,
+  "minutes": 142,
+  "ways": 7,
+  "busiest": "Skyway Road",
+  "share": 27,
+  "plan": [
+   "Take fewer cars",
+   "Clark Road, all lanes out",
+   "Pentz Road, all lanes out"
+  ],
+  "planMinutes": 87
+ },
+ {
+  "id": "ashland-oregon",
+  "query": "Ashland, Oregon",
+  "name": "Ashland",
+  "cars": 11400,
+  "guessed": false,
+  "minutes": 131,
+  "ways": 6,
+  "busiest": "I 5",
+  "share": 19,
+  "plan": [
+   "Take fewer cars",
+   "Eagle Mill Road, all lanes out"
+  ],
+  "planMinutes": 90
+ },
+ {
+  "id": "truckee-california",
+  "query": "Truckee, California",
+  "name": "Truckee",
+  "cars": 9500,
+  "guessed": false,
+  "minutes": 115,
+  "ways": 8,
+  "busiest": "River Road",
+  "share": 24,
+  "plan": [
+   "Take fewer cars",
+   "Northwoods Boulevard, all lanes out"
+  ],
+  "planMinutes": 78
+ },
+ {
+  "id": "south-lake-tahoe-california",
+  "query": "South Lake Tahoe, California",
+  "name": "South Lake Tahoe",
+  "cars": 13600,
+  "guessed": false,
+  "minutes": 112,
+  "ways": 5,
+  "busiest": "Trooper Gary Gifford Highway",
+  "share": 43,
+  "plan": [
+   "Take fewer cars",
+   "Emerald Bay Road, all lanes out"
+  ],
+  "planMinutes": 78
+ },
+ {
+  "id": "millvalley",
+  "query": "Mill Valley, California",
+  "name": "Mill Valley",
+  "cars": 7600,
+  "guessed": false,
+  "minutes": 112,
+  "ways": 7,
+  "busiest": "Tiburon Boulevard",
+  "share": 30,
+  "plan": [
+   "Take fewer cars",
+   "East Blithedale Avenue, all lanes out"
+  ],
+  "planMinutes": 79
+ },
+ {
+  "id": "big-bear-lake-california",
+  "query": "Big Bear Lake, California",
+  "name": "Big Bear Lake",
+  "cars": 2900,
+  "guessed": false,
+  "minutes": 95,
+  "ways": 4,
+  "busiest": "North Shore Drive",
+  "share": 51,
+  "plan": [
+   "Take fewer cars",
+   "Big Bear Boulevard, all lanes out"
+  ],
+  "planMinutes": 63
+ },
+ {
+  "id": "palisades",
+  "query": "Pacific Palisades, Los Angeles",
+  "name": "Pacific Palisades",
+  "cars": 12000,
+  "guessed": false,
+  "minutes": 86,
+  "ways": 4,
+  "busiest": "Pacific Coast Highway",
+  "share": 45,
+  "plan": [
+   "Take fewer cars"
+  ],
+  "planMinutes": 65
+ },
+ {
+  "id": "idyllwild",
+  "query": "Idyllwild, California",
+  "name": "Idyllwild-Pine Cove",
+  "cars": 2400,
+  "guessed": false,
+  "minutes": 80,
+  "ways": 2,
+  "busiest": "Banning-Idyllwild Panoramic Highway",
+  "share": 54,
+  "plan": [
+   "Take fewer cars"
+  ],
+  "planMinutes": 64
+ },
+ {
+  "id": "los-gatos-california",
+  "query": "Los Gatos, California",
+  "name": "Los Gatos",
+  "cars": 17200,
+  "guessed": false,
+  "minutes": 71,
+  "ways": 11,
+  "busiest": "Santa Cruz Highway",
+  "share": 19,
+  "plan": [
+   "Take fewer cars"
+  ],
+  "planMinutes": 62
+ },
+ {
+  "id": "payson-arizona",
+  "query": "Payson, Arizona",
+  "name": "Payson",
+  "cars": 9300,
+  "guessed": false,
+  "minutes": 70,
+  "ways": 4,
+  "busiest": "Beeline Highway",
+  "share": 42,
+  "plan": [
+   "Take fewer cars"
+  ],
+  "planMinutes": 60
+ },
+ {
+  "id": "sierra-madre-california",
+  "query": "Sierra Madre, California",
+  "name": "Sierra Madre",
+  "cars": 6300,
+  "guessed": false,
+  "minutes": 68,
+  "ways": 5,
+  "busiest": "East Sierra Madre Boulevard",
+  "share": 33,
+  "plan": [
+   "Take fewer cars"
+  ],
+  "planMinutes": 62
+ },
+ {
+  "id": "ojai",
+  "query": "Ojai, California",
+  "name": "Ojai",
+  "cars": 4500,
+  "guessed": false,
+  "minutes": 68,
+  "ways": 5,
+  "busiest": "East Ojai Avenue",
+  "share": 24,
+  "plan": [
+   "Take fewer cars"
+  ],
+  "planMinutes": 60
+ },
+ {
+  "id": "orinda-california",
+  "query": "Orinda, California",
+  "name": "Orinda",
+  "cars": 11400,
+  "guessed": false,
+  "minutes": 68,
+  "ways": 8,
+  "busiest": "CA 24",
+  "share": 41,
+  "plan": [
+   "Take fewer cars"
+  ],
+  "planMinutes": 62
+ },
+ {
+  "id": "ruidoso-new-mexico",
+  "query": "Ruidoso, New Mexico",
+  "name": "Ruidoso",
+  "cars": 4400,
+  "guessed": false,
+  "minutes": 66,
+  "ways": 3,
+  "busiest": "US 70",
+  "share": 58,
+  "plan": [
+   "Take fewer cars"
+  ],
+  "planMinutes": 63
+ },
+ {
+  "id": "park-city-utah",
+  "query": "Park City, Utah",
+  "name": "Park City",
+  "cars": 4800,
+  "guessed": false,
+  "minutes": 63,
+  "ways": 4,
+  "busiest": "SR 224",
+  "share": 63,
+  "plan": [],
+  "planMinutes": null
+ },
+ {
+  "id": "la-canada-flintridge-california",
+  "query": "La Cañada Flintridge, California",
+  "name": "La Cañada Flintridge",
+  "cars": 11500,
+  "guessed": false,
+  "minutes": 60,
+  "ways": 9,
+  "busiest": "Foothill Freeway",
+  "share": 20,
+  "plan": [],
+  "planMinutes": null
+ },
+ {
+  "id": "gatlinburg-tennessee",
+  "query": "Gatlinburg, Tennessee",
+  "name": "Gatlinburg",
+  "cars": 2000,
+  "guessed": false,
+  "minutes": 60,
+  "ways": 4,
+  "busiest": "Newfound Gap Road North",
+  "share": 53,
+  "plan": [],
+  "planMinutes": null
+ },
+ {
+  "id": "woodland-park-colorado",
+  "query": "Woodland Park, Colorado",
+  "name": "Woodland Park",
+  "cars": 3800,
+  "guessed": false,
+  "minutes": 59,
+  "ways": 4,
+  "busiest": "West Highway 24",
+  "share": 52,
+  "plan": [],
+  "planMinutes": null
+ },
+ {
+  "id": "mccall-idaho",
+  "query": "McCall, Idaho",
+  "name": "McCall",
+  "cars": 2100,
+  "guessed": false,
+  "minutes": 59,
+  "ways": 3,
+  "busiest": "ID 55",
+  "share": 37,
+  "plan": [],
+  "planMinutes": null
+ },
+ {
+  "id": "ketchum-idaho",
+  "query": "Ketchum, Idaho",
+  "name": "Ketchum",
+  "cars": 2000,
+  "guessed": false,
+  "minutes": 58,
+  "ways": 4,
+  "busiest": "ID 75",
+  "share": 49,
+  "plan": [],
+  "planMinutes": null
+ },
+ {
+  "id": "grass-valley-california",
+  "query": "Grass Valley, California",
+  "name": "Grass Valley",
+  "cars": 7300,
+  "guessed": false,
+  "minutes": 58,
+  "ways": 6,
+  "busiest": "Eric Rood Memorial Expressway",
+  "share": 42,
+  "plan": [],
+  "planMinutes": null
+ },
+ {
+  "id": "sisters-oregon",
+  "query": "Sisters, Oregon",
+  "name": "Sisters",
+  "cars": 1700,
+  "guessed": false,
+  "minutes": 56,
+  "ways": 4,
+  "busiest": "McKenzie Highway",
+  "share": 67,
+  "plan": [],
+  "planMinutes": null
+ },
+ {
+  "id": "nevada-city-california",
+  "query": "Nevada City, California",
+  "name": "Nevada City",
+  "cars": 1600,
+  "guessed": false,
+  "minutes": 56,
+  "ways": 7,
+  "busiest": "Golden Center Freeway",
+  "share": 44,
+  "plan": [],
+  "planMinutes": null
+ },
+ {
+  "id": "leavenworth-washington",
+  "query": "Leavenworth, Washington",
+  "name": "Leavenworth",
+  "cars": 1300,
+  "guessed": false,
+  "minutes": 56,
+  "ways": 2,
+  "busiest": "US 2",
+  "share": 70,
+  "plan": [],
+  "planMinutes": null
+ }
+]

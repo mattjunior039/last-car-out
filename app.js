@@ -1,13 +1,13 @@
 import { findTown, fetchRoads, toNetwork } from './towns.js';
 import { fireSpeed, BURN } from './sim.js';
-import { SEEDS, apply, candidates, compare, better, helps, sameAs, buildPlan, badDays } from './fixes.js';
+import { SEEDS, apply, candidates, compare, better, helps, sameAs, buildPlan, badDays, slower } from './fixes.js';
 
 const $ = id => document.getElementById(id), css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const C = Object.fromEntries(['sign', 'land', 'paper', 'ink', 'soft', 'line', 'move', 'jam', 'fire'].map(k => [k, css('--' + k)]));
 const SAVED = { paradise: 'Paradise, 2018', palisades: 'Pacific Palisades', idyllwild: 'Idyllwild', ojai: 'Ojai', millvalley: 'Mill Valley' };
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const num = n => Math.round(n).toLocaleString('en-US'), plural = (n, w) => `${num(n)} ${w}${Math.round(n) === 1 ? '' : 's'}`;
-const map = $('map'), g = map.getContext('2d'), roads = document.createElement('canvas'), rg = roads.getContext('2d');
+const map = $('map'), g = map.getContext('2d'), roads = document.createElement('canvas'), rg = roads.getContext('2d'), signs = document.createElement('canvas'), sg = signs.getContext('2d');
 
 let town, net, plan, geo = [], base, shown, fix = null, view = { x: 0, y: 0, k: .05 }, W = 0, H = 0, dpr = 1;
 let T = 0, playing = false, stale = true, placing = false, token = 0, exitBoxes = [], tried = [], before, full = null;
@@ -22,10 +22,14 @@ const pool = Array.from({ length: Math.max(2, Math.min(6, (navigator.hardwareCon
 const run = scenario => new Promise((yes, no) => { jobs.set(++jobId, { yes, no }); pool[turn++ % pool.length].postMessage({ id: jobId, scenario }); });
 
 /* ---------- town ---------- */
+let ticking;
+function loading(text) {
+  clearInterval(ticking); $('loading').hidden = !text; if (!text) return; const began = Date.now(), show = () => { const s = Math.round((Date.now() - began) / 1000); $('loading').textContent = s > 2 ? `${text} ${s} seconds so far.` : text; }; show(); ticking = setInterval(show, 1000);
+}
 function say(text = '', bad = false) { $('status').textContent = text; $('status').className = bad ? 'bad' : ''; }
 
 async function open(id, query) {
-  const mine = ++token; playing = false; syncPlay(); say(query ? `Finding ${query} and its roads. This can take up to a minute.` : 'Loading the map.');
+  const mine = ++token; playing = false; syncPlay(); say(); loading(query && !id ? `Finding ${query} and its roads. This can take up to a minute.` : 'Loading the map.'); if (id && !query) $('q').value = '';
   try {
     let t;
     if (id) { const r = await fetch(`data/${id}.json`); if (!r.ok) throw new Error('The saved town did not load. Refresh the page.'); t = await r.json(); }
@@ -46,8 +50,8 @@ async function open(id, query) {
     for (const b of $('saved').children) b.setAttribute('aria-current', b.dataset.id === id);
     const note = id === 'paradise' ? 'The morning of 8 November 2018, with the fire matched to three recorded road closures.' : t.fire ? 'Fire start and wind are an illustration, not a record.'
       : net.guessed ? 'No population was listed, so the car count is a guess. Adjust it below.' : `Car count comes from a population of ${num(t.people)}. Adjust it below.`;
-    await rerun(note, true);
-  } catch (e) { if (mine === token) say(e.message, true); }
+    loading(); await rerun(note, true);
+  } catch (e) { if (mine === token) { loading(); say(e.message, true); if (base) $('find').disabled = false; } }
 }
 const shape = pts => { const xy = new Float32Array(pts.length * 2), cum = new Float32Array(pts.length); pts.forEach(([a, o], i) => { const [x, y] = geo.to(a, o); xy[2 * i] = x; xy[2 * i + 1] = y; if (i) cum[i] = cum[i - 1] + Math.hypot(x - xy[2 * i - 2], y - xy[2 * i - 1]); }); return { xy, cum }; };
 
@@ -60,7 +64,7 @@ function fit() {
 let timer;
 function change() { clearTimeout(timer); timer = setTimeout(() => rerun(), 200); fillControls(); }
 async function rerun(note = '', start = false) {
-  const mine = ++token; clearFixes(); fix = null;
+  const mine = ++token, cut = !$('prog').hidden || $('stack').disabled; clearFixes(); fix = null; if (cut) $('findNote').textContent = 'You changed the settings, so the search stopped. Run it again to test the new ones.';
   try {
     const r = await run({ ...plan, record: true }); if (mine !== token) return;
     base = shown = r; ready(note);
@@ -86,7 +90,7 @@ function fillControls() {
   $('exitCount').textContent = `(${usedExits().length - plan.closedExits.length} used, ${plan.closedExits.length} shut)`;
 }
 // Big towns touch dozens of streets at the edge; list only those people use or that someone has shut.
-const usedExits = () => net.exits.filter(x => plan.closedExits.includes(x.id) || shown?.byExit[x.id]);
+const usedExits = () => net.exits.filter(x => plan.closedExits.includes(x.id) || shown?.byExit[x.id]).sort((a, b) => (shown?.byExit[b.id] || 0) - (shown?.byExit[a.id] || 0));   // busiest first, so its sign gets the space
 function toggleExit(id) { const c = new Set(plan.closedExits); c.has(id) ? c.delete(id) : c.add(id); plan.closedExits = [...c]; change(); }
 function setFire(p) { town.fireSpot = { ...town.fireSpot, ...p }; if (plan.fire || p.lat) plan.fire = town.fireSpot; change(); }
 $('cars').oninput = e => { plan.cars = +e.target.value; change(); };
@@ -95,8 +99,16 @@ $('fireOn').onchange = e => { plan.fire = e.target.checked ? town.fireSpot : nul
 $('wind').oninput = e => setFire({ toward: +e.target.value });
 $('speed').oninput = e => setFire({ kmh: e.target.value * 1.609 });
 $('moveFire').onclick = () => place(!placing);
-function place(on) { placing = on; map.classList.toggle('placing', on); $('moveFire').setAttribute('aria-pressed', on); $('moveFire').textContent = on ? 'Click where it starts' : 'Place fire on map'; }
-$('search').onsubmit = e => { e.preventDefault(); const q = $('q').value.trim(); if (q) open(null, q); };
+function place(on) { placing = on; map.classList.toggle('placing', on); map.style.cursor = ''; $('moveFire').setAttribute('aria-pressed', on); $('moveFire').textContent = on ? 'Click where it starts' : 'Place fire on map'; }
+// Towns saved ahead of time open at once, so the busy public map servers are only needed for the rest.
+const plain = s => s.normalize('NFD').replace(/[^\w ]/g, '').toLowerCase().trim(); let index = [];
+fetch('data/towns.json').then(r => r.json()).then(list => { index = list; $('towns').append(...list.map(t => { const o = document.createElement('option'); o.value = t.query; return o; })); }).catch(() => {});
+const SHORT = { ca: 'california', or: 'oregon', wa: 'washington', id: 'idaho', ut: 'utah', co: 'colorado', nm: 'new mexico', az: 'arizona', tn: 'tennessee' };
+function savedTown(q) {                    // "Sisters", "sisters, OR" and "Sisters, Oregon" are the same place; "Paradise, Nevada" is not ours
+  const cut = s => { const p = s.split(',').map(plain); return [p[0], p.length > 1 ? SHORT[p.at(-1)] || p.at(-1) : '']; }, [town, state] = cut(q);
+  return index.find(t => { const [a, b] = cut(t.query); return a === town && (!state || state === b); });
+}
+$('search').onsubmit = e => { e.preventDefault(); const q = $('q').value.trim(); if (q) open(savedTown(q)?.id, q); };
 $('saved').append(...Object.entries(SAVED).map(([id, name]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.dataset.id = id; b.onclick = () => open(id); return b; }));
 
 /* ---------- fixes ---------- */
@@ -112,28 +124,36 @@ $('find').onclick = async () => {
     const [all, less] = await Promise.all([Promise.all(list.map(score)), Promise.all(fewer.map(x => score({ patch: {}, carShare: 1 - x })))]); if (mine !== token) return;
     const points = [...fewer.map((x, i) => [x, less[i]]), [.3, all.find(x => x.f.carShare)]]; for (const x of all) if (x.f.kind === 'road') x.same = sameAs(x, points, plan);
     $('stack').hidden = false; tried = all.sort(better); $('findNote').textContent = `Ran ${done} evacuations in ${((performance.now() - began) / 1000).toFixed(1)} seconds. Pick one to watch it.`; showFixes();
+    if (!tried.some(x => helps(x, plan))) nothingHelps();
   } catch (e) { if (mine === token) $('findNote').textContent = `The search stopped: ${e.message}`; }
   if (mine === token) { $('find').disabled = false; p.hidden = true; }
 };
+function nothingHelps() {
+  const t = before.every(r => r.t90 != null) ? before.reduce((a, r) => a + r.t90, 0) / before.length : null, b = el('button', 'plain', plan.fire ? 'Move the fire' : 'Start a fire'); b.type = 'button'; b.onclick = () => { place(true); if (innerWidth <= 820) scrollTo({ top: 0 }); };
+  $('stack').hidden = true; $('plan').hidden = false; $('plan').replaceChildren(el('div', 'test', '', el('p', '', t == null ? 'Some cars have no open way out, and nothing tested here fixes that.' : `9 in 10 cars get out of ${town.name} in ${long(t)}, and nothing tested makes a clear difference. Try a fire on the map, or more cars.`), b));
+}
 function gain(x) {
   const m = x.minutes == null ? '' : Math.abs(x.minutes) < 1 ? 'no time saved' : `${long(Math.abs(x.minutes))} ${x.minutes > 0 ? 'sooner' : 'later'}`;
   if (!plan.fire) return m || 'no clear change';
+  const same = Math.round(x.before * 100) === Math.round(x.after * 100);
+  if (x.f.carShare && same && m) return m[0].toUpperCase() + m.slice(1);
   if (x.f.carShare) return `Cars met by fire fall from ${Math.round(x.before * 100)}% to ${Math.round(x.after * 100)}%${m ? ', ' + m : ''}`;
   return `${x.saved > 0 ? num(x.saved) + ' fewer' : num(-x.saved) + ' more'} cars met by fire${m ? ', ' + m : ''}`;
 }
 // How bad is it, in one figure: the share of cars met by fire, or the time until 9 in 10 are out.
 const badness = (share, t90) => plan.fire ? `${Math.round(share * 100)}%` : t90 == null ? 'never' : long(t90).replace(/ minutes?$/, ' min');
 // 95 minutes, 3 h 48 min
-const long = m => m < 120 ? plural(m, 'minute') : `${Math.floor(Math.round(m) / 60)} h ${Math.round(m) % 60} min`;
+const long = m => m < 120 ? plural(m, 'minute') : `${Math.floor(Math.round(m) / 60)} h${Math.round(m) % 60 ? ` ${Math.round(m) % 60} min` : ''}`;
 const el = (tag, cls, text, ...kids) => { const e = document.createElement(tag); e.className = cls; e.textContent = text; e.append(...kids); return e; };
 $('stack').onclick = async () => {
   const mine = token, b = $('stack'); b.disabled = $('find').disabled = true; b.textContent = 'Building a plan…'; let ran = 0; const each = s => runs3(s, () => ran++);
   try {
     const got = await buildPlan(net, plan, before, each); if (mine !== token) return;
     if (!got) { b.hidden = true; $('plan').hidden = false; $('plan').replaceChildren(el('div', 'test', 'No same-day change makes a clear difference here.')); return; }
-    b.textContent = 'Testing it on worse days…';
+    b.textContent = 'Testing it on other days…';
     const days = await Promise.all(badDays(plan, before[0]).map(async d => { const [was, now] = await Promise.all([each(d.scenario), each(apply(d.scenario, got.fix))]); return { name: d.name, ...compare(was, now), s: d.scenario }; })); if (mine !== token) return;
-    full = { ...got, days, ran }; b.hidden = true; showPlan(); choose(full.fix);
+    const late = await Promise.all(slower(plan).map(async d => { const [was, now] = await Promise.all([each(d.scenario), each(apply(d.scenario, got.fix))]); return { ...d, ...compare(was, now) }; })); if (mine !== token) return;
+    full = { ...got, days, late, ran }; b.hidden = true; showPlan(); choose(full.fix);
   } catch (e) { if (mine === token) $('findNote').textContent = `The plan stopped: ${e.message}`; }
   finally { b.textContent = 'Stack them into one plan'; b.disabled = $('find').disabled = false; }
 };
@@ -142,8 +162,10 @@ function showPlan() {
   const at = x => badness(x.after, mean90 == null || x.minutes == null ? null : mean90 - x.minutes), won = full.days.filter(d => helps(d, d.s)).length;
   b.type = 'button'; b.setAttribute('aria-pressed', fix === full.fix); b.onclick = () => choose(fix === full.fix ? null : full.fix);
   b.append(el('strong', '', full.fix.title), el('span', 'big', gain({ ...last, f: { carShare: 1 } })), el('table', '', '', row('Do nothing', badness(last.before, mean90)), ...full.steps.map(x => row(`+ ${x.f.title}${x.f.kind === 'road' ? ', all lanes out' : ''}`, at(x)))));
-  const t = el('div', 'test', '', el('p', '', '', el('b', '', `Still helps on ${won} of ${full.days.length} worse days`)), el('table', '', '', ...full.days.map(d => row(d.name, plan.fire ? `${Math.round(d.before * 100)}% → ${Math.round(d.after * 100)}%` : d.minutes == null ? 'unclear' : `${long(d.minutes).replace(/ minutes?$/, ' min')} sooner`))));
-  t.append(el('p', 'note', 'One main road always stays open for fire engines coming in.')); $('plan').replaceChildren(b, t); $('plan').hidden = false;
+  const change = d => plan.fire ? `${Math.round(d.before * 100)}% → ${Math.round(d.after * 100)}%` : d.minutes == null ? 'unclear' : `${long(d.minutes).replace(/ minutes?$/, ' min')} sooner`;
+  const t = el('div', 'test', '', el('p', '', '', el('b', '', `Also helps on ${won} of ${full.days.length} other days`)), el('table', '', '', ...full.days.map(d => row(d.name, change(d)))));
+  const first = full.late[0], last3 = full.late.at(-1), gone = d => plan.fire && d.before - d.after < (first.before - first.after) / 2, l = el('div', 'test', '', el('p', '', '', el('b', '', gone(last3) ? 'It only works if people leave quickly' : 'If people are slower to leave')), el('table', '', '', ...full.late.map(d => row(`All set off within ${long(d.window).replace(/ minutes?$/, ' min')}`, change(d)))));
+  t.append(el('p', 'note', 'The plan never turns every main road outbound, so fire engines keep a lane in. Fire can still close it.')); $('plan').replaceChildren(b, l, t); $('plan').hidden = false;
 }
 function showFixes() {
   $('list').replaceChildren(...tried.slice(0, 10).map(x => {
@@ -157,12 +179,12 @@ async function choose(f) {
   const mine = ++token; fix = f;
   const r = f ? await run({ ...apply(plan, f), record: true }) : base; if (mine !== token) return;
   geo.length = net.links.length; for (const { a, b } of f?.patch.newLinks || []) { const p = [[net.lat[a], net.lon[a]], [net.lat[b], net.lon[b]]]; geo.push(shape(p), shape([p[1], p[0]])); }
-  shown = r; T = 0; if (full) showPlan(); ready(f ? `Showing: ${f.title}, ${f.action.toLowerCase()}. The dashed line is without it.` : ''); showFixes(); if (!calm) playing = true; syncPlay();
+  shown = r; T = 0; if (full) showPlan(); ready(f ? `Showing: ${f.title}, ${f.action.toLowerCase()}${f.carShare < 1 ? `, with ${num(r.n)} cars` : ''}. The dashed line is without it.` : ''); showFixes(); if (!calm) playing = true; syncPlay();
   if (innerWidth <= 820) scrollTo({ top: 0, behavior: calm ? 'auto' : 'smooth' });
 }
 
 /* ---------- drawing ---------- */
-function measure() { const r = map.getBoundingClientRect(); dpr = Math.min(2, devicePixelRatio || 1); W = r.width; H = r.height; for (const c of [map, roads]) { c.width = W * dpr; c.height = H * dpr; } stale = true; }
+function measure() { const r = map.getBoundingClientRect(); dpr = Math.min(2, devicePixelRatio || 1); W = r.width; H = r.height; for (const c of [map, roads, signs]) { c.width = W * dpr; c.height = H * dpr; } stale = true; }
 const sx = x => (x - view.x) * view.k + W / 2, sy = y => (y - view.y) * view.k + H / 2;
 function trace(c, xy) { c.moveTo(sx(xy[0]), sy(xy[1])); for (let i = 2; i < xy.length; i += 2) c.lineTo(sx(xy[i]), sy(xy[i + 1])); }
 
@@ -173,6 +195,10 @@ function drawRoads() {
   const z = Math.max(.7, Math.min(2.4, view.k * 12)), once = l => l.rev < 0 || l.a < l.b;
   pass(l => !l.main && once(l), 1.5 * z, '#fff'); pass(l => l.main && once(l), 6 * z, '#98a596'); pass(l => l.main && once(l), 4.2 * z, '#fff');
   if (fix) { const named = new Set([...(fix.patch.contraflow || []), ...(fix.patch.addLane || [])]); if (named.size) pass(l => named.has(l.name) && once(l), 5 * z, C.sign); if (geo.length > net.links.length) { c.beginPath(); trace(c, geo[net.links.length].xy); c.lineWidth = 9; c.strokeStyle = C.sign; c.stroke(); } }
+  drawSigns(); stale = false;
+}
+function drawSigns() {
+  const c = sg; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H); c.lineJoin = 'round';
   // Names go on the longest stretch of each main road, skipping any that would overlap.
   const longest = new Map(), taken = []; net.links.forEach((l, i) => { if (l.main && l.name !== 'unnamed road' && l.len > (longest.get(l.name)?.len || 150)) longest.set(l.name, { len: l.len, i }); });
   const free = b => taken.every(t => b[0] > t[2] || b[2] < t[0] || b[1] > t[3] || b[3] < t[1]);
@@ -186,7 +212,7 @@ function drawRoads() {
   }
   c.font = '600 12px Overpass, sans-serif'; c.textAlign = 'center';
   for (const [name, { i }] of [...longest].sort((a, b) => b[1].len - a[1].len)) { const { xy } = geo[i], m = (xy.length >> 2) * 2, x = sx(xy[m]), y = sy(xy[m + 1]), w = c.measureText(name).width / 2 + 4, b = [x - w, y - 9, x + w, y + 9]; if (x < 0 || y < 0 || x > W || y > H || !free(b)) continue; taken.push(b); c.lineWidth = 3.5; c.strokeStyle = '#ffffffd9'; c.strokeText(name, x, y); c.fillStyle = C.ink; c.fillText(name, x, y); }
-  c.textAlign = 'left'; stale = false;
+  c.textAlign = 'left';
 }
 
 function drawFire() {
@@ -211,7 +237,7 @@ function drawCars() {
     const r = (d - q.cum[i - 1]) / (q.cum[i] - q.cum[i - 1] || 1), j = 2 * i; spots[met ? 2 : slow ? 1 : 0].push(sx(q.xy[j - 2] + (q.xy[j] - q.xy[j - 2]) * r), sy(q.xy[j - 1] + (q.xy[j + 1] - q.xy[j - 1]) * r));
   }
   const s = Math.max(2.4, Math.min(6, view.k * 45)); [C.move, C.jam, C.fire].forEach((color, k) => { g.fillStyle = color; const p = spots[k]; for (let i = 0; i < p.length; i += 2) g.fillRect(p[i] - s / 2, p[i + 1] - s / 2, s, s); });
-  $('moving').value = num(moving); $('jammed').value = num(stuck); $('hot').value = num(hot);
+  $('moving').value = num(moving); $('jammed').value = num(stuck); $('hot').value = `${Math.round(hot / Math.max(1, shown.n) * 100)}%`;
 }
 const outBy = (a, t) => { let lo = 0, hi = a.length; while (lo < hi) { const m = lo + hi >> 1; a[m] <= t ? lo = m + 1 : hi = m; } return lo; };
 const stamp = s => { const m = Math.floor(s / 60); return town.clock != null ? new Date(2018, 10, 8, town.clock, m).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : m < 60 ? `${m} min in` : `${Math.floor(m / 60)} h ${m % 60} min in`; };
@@ -231,8 +257,8 @@ function frame(now) {
   if (shown) {
     if (playing) { T += dt * span() / 45; if (T >= span()) { T = span(); playing = false; syncPlay(); } }
     if (stale) drawRoads();
-    g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(roads, 0, 0); g.setTransform(dpr, 0, 0, dpr, 0, 0); drawFire(); drawCars();
-    $('clock').textContent = stamp(T); $('gone').value = `${num(outBy(shown.outT, T))} of ${num(shown.n)}`;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(roads, 0, 0); g.setTransform(dpr, 0, 0, dpr, 0, 0); drawFire(); drawCars(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(signs, 0, 0);
+    $('clock').textContent = stamp(T); const o = outBy(shown.outT, T); $('gone').value = `${num(o)} of ${num(shown.n)}`; $('goneShare').value = `${Math.round(o / Math.max(1, shown.n) * 100)}%`;
     if (document.activeElement !== $('seek') || playing) $('seek').value = T / span() * 1000; $('chartWrap').style.setProperty('--at', T / span());
   }
   requestAnimationFrame(frame);
@@ -245,9 +271,10 @@ $('seek').oninput = e => { if (!shown) return; playing = false; syncPlay(); T = 
 const down = new Map(); let moved = 0;
 const zoom = (f, x, y) => { const k = Math.max(.01, Math.min(2, view.k * f)), r = 1 / view.k - 1 / k; view.x += (x - W / 2) * r; view.y += (y - H / 2) * r; view.k = k; stale = true; };
 const at = e => { const r = map.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+const onSign = p => exitBoxes.find(({ b }) => p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]);
 map.onpointerdown = e => { map.setPointerCapture(e.pointerId); down.set(e.pointerId, at(e)); moved = down.size > 1 ? 99 : 0; };
 map.onpointermove = e => {
-  const was = down.get(e.pointerId); if (!was || !net) return; const p = at(e), other = [...down].find(([id]) => id !== e.pointerId)?.[1];
+  const p = at(e), was = down.get(e.pointerId); if (!was && !placing) map.style.cursor = onSign(p) ? 'pointer' : ''; if (!was || !net) return; const other = [...down].find(([id]) => id !== e.pointerId)?.[1];
   if (other) zoom(Math.hypot(p[0] - other[0], p[1] - other[1]) / Math.max(1, Math.hypot(was[0] - other[0], was[1] - other[1])), (p[0] + other[0]) / 2, (p[1] + other[1]) / 2);
   else { view.x -= (p[0] - was[0]) / view.k; view.y -= (p[1] - was[1]) / view.k; stale = true; }
   moved += Math.hypot(p[0] - was[0], p[1] - was[1]); down.set(e.pointerId, p);
@@ -255,7 +282,7 @@ map.onpointermove = e => {
 map.onpointerup = map.onpointercancel = e => {
   const p = at(e), click = down.delete(e.pointerId) && moved < 5 && e.type === 'pointerup'; if (!click || !net) return;
   if (placing) { const [lat, lon] = geo.back((p[0] - W / 2) / view.k + view.x, (p[1] - H / 2) / view.k + view.y); place(false); T = 0; setFire({ lat, lon, start: 0 }); return; }
-  const hit = exitBoxes.find(({ b }) => p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]); if (hit) toggleExit(hit.id);
+  const hit = onSign(p); if (hit) toggleExit(hit.id);
 };
 map.addEventListener('wheel', e => { e.preventDefault(); if (net) zoom(Math.exp(-e.deltaY * .0015), ...at(e)); }, { passive: false });
 map.onkeydown = e => { const s = 60 / view.k, m = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key]; if (m) { view.x += m[0]; view.y += m[1]; stale = true; } else if (e.key === '+' || e.key === '=') zoom(1.25, W / 2, H / 2); else if (e.key === '-') zoom(.8, W / 2, H / 2); else if (e.key === 'Escape') place(false); else return; e.preventDefault(); };
@@ -263,4 +290,6 @@ addEventListener('resize', () => { if (net) fit(); });
 new ResizeObserver(() => { if (shown) drawChart(); }).observe($('chartWrap'));
 document.fonts?.ready.then(() => { stale = true; if (shown) drawChart(); });
 
-requestAnimationFrame(frame); open('paradise');
+requestAnimationFrame(frame);
+const linked = () => location.hash.slice(1).replace(/[^\w-]/g, ''); addEventListener('hashchange', () => { if (linked()) open(linked()); });
+open(linked() || 'paradise');

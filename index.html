@@ -12,12 +12,15 @@
 <body>
 <canvas id="map" tabindex="0" aria-label="Map of the evacuation. Drag to move, scroll to zoom, arrow keys and plus or minus also work."></canvas>
 
+<p id="loading" class="sign" role="status" hidden></p>
+
 <aside id="panel">
   <header class="sign">
     <h1>Way Out</h1>
     <p>Everyone leaves at once. Find what frees the jam.</p>
-    <form id="search"><label for="q" class="hide">Town</label><input id="q" placeholder="Town and state" autocomplete="off" required><button>Go</button></form>
+    <form id="search"><label for="q" class="hide">Town</label><input id="q" list="towns" placeholder="Town and state" autocomplete="off" required><datalist id="towns"></datalist><button>Go</button></form>
     <nav id="saved" aria-label="Saved towns"></nav>
+    <p id="more"><a href="docs/towns.html">Compare how long towns take to empty</a></p>
   </header>
   <div class="controls">
     <p class="warn">For planning ahead only. In an emergency, follow official orders.</p>
@@ -30,10 +33,10 @@
       <label class="range"><span>Wind pushes it <output id="windOut"></output></span><input id="wind" type="range" min="0" max="355" step="5"></label>
       <label class="range"><span>Fastest spread <output id="speedOut"></output></span><input id="speed" type="range" min="0.5" max="10" step="0.5"></label>
     </fieldset>
-    <details><summary>Ways out <span id="exitCount"></span></summary><div id="exits"></div></details>
+    <details><summary>Ways out <span id="exitCount"></span></summary><p>Untick a road to shut it, or click its green sign on the map.</p><div id="exits"></div></details>
     <details><summary>How this works, and its limits</summary>
       <p>Roads come from OpenStreetMap. Each road holds a limited number of cars and lets a limited number through per hour, so jams form and spread back. Drivers switch to the quickest open road every two minutes.</p>
-      <p>The number of cars and what each lane can carry are assumptions. The fire is a simple oval driven by wind. It does not know about terrain, embers or firefighters. A road fire reaches is shut for an hour. A car counts as out when it crosses the town's edge, so jams farther away are missed.</p>
+      <p>The number of cars and what each lane can carry are assumptions. The fire is a simple oval driven by wind. It does not know about terrain, embers or firefighters. “Met by fire” means the fire reached a car, or the home it was still parked at. It does not mean deaths: in the model those cars keep driving. A road fire reaches is shut for an hour, which is why the chart can go flat. A car counts as out when it crosses the town's edge, so jams farther away are missed.</p>
       <p>“3 in 10 cars stay home” is a target, not a forecast. In Paradise it works out at about one car per home.</p>
       <p>We checked it against the federal record of Paradise in 2018. <a href="docs/paradise-check.html">See what matched and what did not.</a></p>
     </details>
@@ -51,7 +54,7 @@
 
 <section id="time" aria-label="Playback">
   <button id="play" type="button" aria-label="Play"></button>
-  <div id="stats"><b id="clock"></b><span><i class="dot move"></i><output id="moving"></output> moving</span><span><i class="dot jam"></i><output id="jammed"></output> stuck</span><span><i class="dot hot"></i><output id="hot"></output> met by fire</span><span id="outWrap"><output id="gone"></output> out</span></div>
+  <div id="stats"><b id="clock"></b><span><i class="dot move"></i><output id="moving"></output> moving</span><span><i class="dot jam"></i><output id="jammed"></output> stuck</span><span><i class="dot hot"></i><output id="hot"></output> met by fire so far</span><span id="outWrap"><output id="goneShare"></output> out <small>(<output id="gone"></output>)</small></span></div>
   <div id="chartWrap"><canvas id="chart"></canvas><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Time"></div>
 </section>
 <p id="credit">Roads © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a></p>

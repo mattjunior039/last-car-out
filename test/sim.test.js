@@ -3,9 +3,9 @@ import { simulate, fireArrival } from '../sim.js'; import { buildNetwork } from 
 const adds = r => assert.equal(r.out + r.stranded, r.n);
 
 test('900 cars leave down one 900-per-hour lane in about an hour', () => { const r = simulate(town(), { window: 0 }); adds(r); assert.ok(Math.abs(r.last - 60) < 4, `took ${r.last}`); });
-test('an extra lane halves it, and so does using both sides', () => {
+test('an extra lane halves it, and a reversed lane helps two-thirds as much', () => {
   assert.ok(Math.abs(simulate(town(), { window: 0, addLane: ['East Rd'] }).last - 30) < 3);
-  assert.ok(Math.abs(simulate(town(), { window: 0, contraflow: ['East Rd'] }).last - 30) < 3);
+  assert.ok(Math.abs(simulate(town(), { window: 0, contraflow: ['East Rd'] }).last - 36) < 3);
 });
 test('every lane count and road type carries what it should', () => {
   for (const [lanes, highway, cars, perHour] of [[2, 'secondary', 900, 900], [4, 'secondary', 1800, 1800], [6, 'secondary', 2700, 2700], [8, 'secondary', 3600, 3600], [2, 'trunk', 1600, 1600], [4, 'trunk', 3200, 3200], [6, 'tertiary', 2100, 2100]]) {
@@ -43,14 +43,14 @@ test('turning a divided road outbound uses the inbound side as well', () => {
   const el = [N(1, 0, 0), N(2, .001, 0), N(3, 0, .02), N(4, .0003, .02), way(10, [1, 2], { highway: 'residential', name: 'Home St', lanes: '8' }),
     way(11, [1, 3], { highway: 'secondary', name: 'East Rd', oneway: 'yes', lanes: '1' }), way(12, [4, 1], { highway: 'secondary', name: 'East Rd', oneway: 'yes', lanes: '1' })];
   const net = buildNetwork({ elements: el }, { bbox: [-.01, -.015, .01, .015], cars: 900 }), a = simulate(net, { window: 0 }), b = simulate(net, { window: 0, contraflow: ['East Rd'] });
-  assert.ok(b.last < a.last * .6, `${a.last} to ${b.last}`); assert.equal(b.flipped.length, 1); adds(b);
+  assert.ok(b.last < a.last * .66, `${a.last} to ${b.last}`); assert.equal(b.flipped.length, 1); adds(b);
 });
 test('every stretch of the inbound side turns outbound, even where the quickest legal way out is to drive in and turn round', () => {
   const N = (id, lat, lon) => ({ type: 'node', id, lat, lon }), way = (id, nodes, name, tags) => ({ type: 'way', id, nodes, tags: { highway: 'secondary', name, oneway: 'yes', lanes: '1', ...tags } });
   const el = [N(1, 0, 0), N(2, .001, 0), N(3, 0, .02), N(4, .0003, .02), N(5, .0003, .01), N(6, .0003, .005), way(10, [1, 2], 'Home St', { highway: 'residential', oneway: 'no', lanes: '24' }),
     way(11, [1, 3], 'East Rd'), way(12, [4, 5], 'East Rd'), way(13, [5, 6], 'East Rd'), way(14, [6, 1], 'East Rd')];
   const net = buildNetwork({ elements: el }, { bbox: [-.01, -.015, .01, .015], cars: 900 }), a = simulate(net, { window: 0 }), b = simulate(net, { window: 0, contraflow: ['East Rd'] });
-  assert.equal(b.flipped.length, 3); assert.ok(b.last < a.last * .6, `${a.last} to ${b.last}`); adds(b);
+  assert.equal(b.flipped.length, 3); assert.ok(b.last < a.last * .66, `${a.last} to ${b.last}`); adds(b);
 });
 test('every road counts as out at the town edge, however far away its next junction is', () => {
   const N = (id, lat, lon) => ({ type: 'node', id, lat, lon }), way = (id, nodes, name, tags) => ({ type: 'way', id, nodes, tags: { highway: 'secondary', name, oneway: 'yes', lanes: '1', ...tags } });
@@ -59,11 +59,17 @@ test('every road counts as out at the town edge, however far away its next junct
     way(11, [1, 7], 'East Rd', { oneway: 'no', lanes: '4' }), way(12, [7, 3, 8], 'East Rd'), way(13, [9, 4], 'East Rd'), way(14, [4, 7], 'East Rd')];
   const net = buildNetwork({ elements: el }, { bbox: [-.01, -.015, .01, .015], cars: 900 }), a = simulate(net, { window: 0 }), b = simulate(net, { window: 0, contraflow: ['East Rd'] });
   assert.deepEqual(net.exits.flatMap(x => x.nodes).map(n => net.lon[n]), [.016, .016]);
-  assert.ok(b.last < a.last * .6, `${a.last} to ${b.last}`); adds(b);
+  assert.ok(b.last < a.last * .66, `${a.last} to ${b.last}`); adds(b);
 });
 test('streets with no drawn connection to any way out are not counted as homes', () => {
   const N = (id, lat, lon) => ({ type: 'node', id, lat, lon }), way = (id, nodes, tags) => ({ type: 'way', id, nodes, tags });
   const net = buildNetwork({ elements: [N(1, 0, 0), N(2, .001, 0), N(3, 0, .02), N(4, .005, .005), N(5, .006, .005), way(10, [1, 2], { highway: 'residential', name: 'Home St' }),
     way(11, [1, 3], { highway: 'secondary', name: 'East Rd' }), way(12, [4, 5], { highway: 'residential', name: 'Island St' })] }, { bbox: [-.01, -.015, .01, .015], cars: 100 });
   assert.equal(net.homes.length, 2); assert.equal(simulate(net, { window: 0 }).stranded, 0);
+});
+test('a car met by fire that never gets out is counted once', () => { const r = simulate(town({ east: false }), { fire: { lat: 0, lon: 0, toward: 90, kmh: 5 } }); assert.equal(r.stranded, 900); assert.ok(r.exposed > 0); assert.equal(r.hit, 900); });
+test('a stretch with no lane count, between stretches that have one, takes the smaller of the two; a loose end does not', () => {
+  const N = (id, lon) => ({ type: 'node', id, lat: 0, lon }), way = (id, a, b, tags) => ({ type: 'way', id, nodes: [a, b], tags: { highway: 'secondary', name: 'Main St', ...tags } });
+  const net = buildNetwork({ elements: [N(1, 0), N(2, .001), N(3, .002), N(4, .003), N(5, .004), N(6, .005), way(10, 1, 2, { lanes: '4' }), way(11, 2, 3), way(12, 3, 4), way(13, 4, 5, { lanes: '6' }), way(14, 5, 6)] }, { bbox: [-1, -1, 1, 1] });
+  assert.deepEqual(net.links.filter((_, i) => i % 2 === 0).map(l => l.lanes), [2, 2, 2, 3, 1]);
 });
