@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Way Out: can your town escape a wildfire?</title>
+<meta name="description" content="Watch a whole town evacuate at once, then find the one road change that helps most.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23006747'/><path d='M8 22V12h10V7l7 8-7 8v-5h-5v4z' fill='white'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="map" tabindex="0" aria-label="Map of the evacuation. Drag to move, scroll to zoom, arrow keys and plus or minus also work."></canvas>
+
+<aside id="panel">
+  <header class="sign">
+    <h1>Way Out</h1>
+    <p>Everyone leaves at once. Find what frees the jam.</p>
+    <form id="search"><label for="q" class="hide">Town</label><input id="q" placeholder="Town and state" autocomplete="off" required><button>Go</button></form>
+    <nav id="saved" aria-label="Saved towns"></nav>
+  </header>
+  <div class="controls">
+    <p class="warn">For planning ahead only. In an emergency, follow official orders.</p>
+    <p id="status" role="status"></p>
+    <label class="range"><span>Cars <output id="carsOut"></output></span><input id="cars" type="range" min="500" max="60000" step="500"></label>
+    <label class="range"><span>Everyone sets off within <output id="windowOut"></output></span><input id="window" type="range" min="10" max="180" step="10" value="60"></label>
+    <fieldset id="fireBox"><legend>Wildfire</legend>
+      <label class="check"><input id="fireOn" type="checkbox"> Fire is burning</label>
+      <button type="button" id="moveFire" class="plain">Place fire on map</button>
+      <label class="range"><span>Wind pushes it <output id="windOut"></output></span><input id="wind" type="range" min="0" max="355" step="5"></label>
+      <label class="range"><span>Fastest spread <output id="speedOut"></output></span><input id="speed" type="range" min="0.5" max="10" step="0.5"></label>
+    </fieldset>
+    <details><summary>Ways out <span id="exitCount"></span></summary><div id="exits"></div></details>
+    <details><summary>How this works, and its limits</summary>
+      <p>Roads come from OpenStreetMap. Each road holds a limited number of cars and lets a limited number through per hour, so jams form and spread back. Drivers switch to the quickest open road every two minutes.</p>
+      <p>The number of cars and what each lane can carry are assumptions. The fire is a simple oval driven by wind. It does not know about terrain, embers or firefighters. A road fire reaches is shut for an hour.</p>
+      <p>We checked it against the federal record of Paradise in 2018. <a href="docs/paradise-check.html">See what matched and what did not.</a></p>
+    </details>
+  </div>
+</aside>
+
+<aside id="fixes" aria-label="Fixes">
+  <button id="find" type="button">Find the best fix</button>
+  <p id="findNote">Tests changes to roads and to how people leave, three times each.</p>
+  <progress id="prog" hidden></progress>
+  <ol id="list"></ol>
+</aside>
+
+<section id="time" aria-label="Playback">
+  <button id="play" type="button" aria-label="Play"></button>
+  <div id="stats"><b id="clock"></b><span><i class="dot move"></i><output id="moving"></output> moving</span><span><i class="dot jam"></i><output id="jammed"></output> stuck</span><span><i class="dot hot"></i><output id="hot"></output> met by fire</span><span id="outWrap"><output id="gone"></output> out</span></div>
+  <div id="chartWrap"><canvas id="chart"></canvas><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Time"></div>
+</section>
+<p id="credit">Roads © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a></p>
+<script type="module" src="app.js"></script>
+</body>
+</html>

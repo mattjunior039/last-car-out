@@ -1,0 +1,47 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { simulate, fireArrival } from '../sim.js'; import { buildNetwork } from '../osm.js'; import { town } from './helpers.js';
+const adds = r => assert.equal(r.out + r.stranded, r.n);
+
+test('900 cars leave down one 900-per-hour lane in about an hour', () => { const r = simulate(town(), { window: 0 }); adds(r); assert.ok(Math.abs(r.last - 60) < 4, `took ${r.last}`); });
+test('an extra lane halves it, and so does using both sides', () => {
+  assert.ok(Math.abs(simulate(town(), { window: 0, addLane: ['East Rd'] }).last - 30) < 3);
+  assert.ok(Math.abs(simulate(town(), { window: 0, contraflow: ['East Rd'] }).last - 30) < 3);
+});
+test('two exits share the traffic; closing one sends everyone to the other', () => {
+  const net = town({ west: true }), both = simulate(net, { window: 0 }), one = simulate(net, { window: 0, closedExits: ['West Rd, west'] });
+  assert.equal(Object.keys(both.byExit).length, 2); assert.equal(one.byExit['East Rd, east'], 900); assert.ok(one.last > both.last * 1.5);
+});
+test('no way out: everyone is stranded and the run ends', () => { const r = simulate(town({ east: false })); adds(r); assert.equal(r.stranded, 900); assert.equal(r.t90, null); });
+test('an empty map does not crash', () => { const r = simulate(buildNetwork({ elements: [] }, { bbox: [0, 0, 1, 1], cars: 50 })); assert.equal(r.n, 0); });
+test('fire runs fastest downwind', () => {
+  const f = { lat: 0, lon: 0, toward: 90, kmh: 6 };
+  assert.ok(Math.abs(fireArrival(f, 0, .009) - 1002 / (6 / 3.6)) < 2); assert.ok(fireArrival(f, 0, -.009) > 10 * fireArrival(f, 0, .009));
+});
+test('fire exposes cars and holds the rest back, but nobody disappears', () => {
+  const calm = simulate(town(), { window: 60 }), r = simulate(town(), { window: 60, fire: { lat: 0, lon: .008, toward: 270, kmh: 3 } });
+  adds(r); assert.ok(r.exposed > 0 && r.exposed < r.n); assert.equal(r.out, r.n); assert.ok(r.last > calm.last);
+});
+test('fire on the only exit still ends with every car counted', () => adds(simulate(town(), { fire: { lat: 0, lon: .012, toward: 90, kmh: 2 } })));
+test('same seed, same answer', () => assert.deepEqual(simulate(town(), { seed: 7 }).outT, simulate(town(), { seed: 7 }).outT));
+test('recorded trips move forward in time and finish', () => {
+  const r = simulate(town({ west: true }), { record: true, fire: { lat: 0, lon: .01, toward: 270, kmh: 3 } }), { from, link, time } = r.trips; let out = 0;
+  for (let c = 0; c < r.n; c++) { for (let i = from[c] + 1; i < from[c + 1]; i++) assert.ok(time[i] >= time[i - 1]); const e = link[from[c + 1] - 1]; if (e === -1) out++; }
+  assert.equal(out, r.out); assert.equal(r.trips.exposedAt.filter(isFinite).length, r.exposed);
+});
+test('one-way roads tagged backwards are read the right way round', () => {
+  const el = [{ type: 'node', id: 1, lat: 0, lon: 0 }, { type: 'node', id: 2, lat: 0, lon: .001 }, { type: 'way', id: 3, nodes: [1, 2], tags: { highway: 'primary', oneway: '-1' } }];
+  const net = buildNetwork({ elements: el }, { bbox: [-1, -1, 1, 1] }); assert.equal(net.links.length, 1); assert.ok(net.lon[net.links[0].a] > net.lon[net.links[0].b]);
+});
+test('turning a divided road outbound uses the inbound side as well', () => {
+  const N = (id, lat, lon) => ({ type: 'node', id, lat, lon }), way = (id, nodes, tags) => ({ type: 'way', id, nodes, tags });
+  const el = [N(1, 0, 0), N(2, .001, 0), N(3, 0, .02), N(4, .0003, .02), way(10, [1, 2], { highway: 'residential', name: 'Home St', lanes: '8' }),
+    way(11, [1, 3], { highway: 'secondary', name: 'East Rd', oneway: 'yes', lanes: '1' }), way(12, [4, 1], { highway: 'secondary', name: 'East Rd', oneway: 'yes', lanes: '1' })];
+  const net = buildNetwork({ elements: el }, { bbox: [-.01, -.015, .01, .015], cars: 900 }), a = simulate(net, { window: 0 }), b = simulate(net, { window: 0, contraflow: ['East Rd'] });
+  assert.ok(b.last < a.last * .6, `${a.last} to ${b.last}`); assert.equal(b.flipped.length, 1); adds(b);
+});
+test('streets with no drawn connection to any way out are not counted as homes', () => {
+  const N = (id, lat, lon) => ({ type: 'node', id, lat, lon }), way = (id, nodes, tags) => ({ type: 'way', id, nodes, tags });
+  const net = buildNetwork({ elements: [N(1, 0, 0), N(2, .001, 0), N(3, 0, .02), N(4, .005, .005), N(5, .006, .005), way(10, [1, 2], { highway: 'residential', name: 'Home St' }),
+    way(11, [1, 3], { highway: 'secondary', name: 'East Rd' }), way(12, [4, 5], { highway: 'residential', name: 'Island St' })] }, { bbox: [-.01, -.015, .01, .015], cars: 100 });
+  assert.equal(net.homes.length, 2); assert.equal(simulate(net, { window: 0 }).stranded, 0);
+});

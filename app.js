@@ -1,0 +1,241 @@
+import { findTown, fetchRoads, toNetwork } from './towns.js';
+import { fireSpeed, BURN } from './sim.js';
+import { SEEDS, apply, candidates, compare, better } from './fixes.js';
+
+const $ = id => document.getElementById(id), css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const C = Object.fromEntries(['sign', 'land', 'paper', 'ink', 'soft', 'line', 'move', 'jam', 'fire'].map(k => [k, css('--' + k)]));
+const SAVED = { paradise: 'Paradise, 2018', palisades: 'Pacific Palisades', idyllwild: 'Idyllwild', ojai: 'Ojai', millvalley: 'Mill Valley' };
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const num = n => Math.round(n).toLocaleString('en-US'), plural = (n, w) => `${num(n)} ${w}${Math.round(n) === 1 ? '' : 's'}`;
+const map = $('map'), g = map.getContext('2d'), roads = document.createElement('canvas'), rg = roads.getContext('2d');
+
+let town, net, plan, geo = [], base, shown, fix = null, view = { x: 0, y: 0, k: .05 }, W = 0, H = 0, dpr = 1;
+let T = 0, playing = false, stale = true, placing = false, token = 0, exitBoxes = [], tried = [];
+
+/* ---------- workers ---------- */
+const jobs = new Map(); let jobId = 0, turn = 0;
+const pool = Array.from({ length: Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 4) - 2)) }, () => {
+  const w = new Worker('worker.js', { type: 'module' });
+  w.onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); data.error ? j.no(new Error(data.error)) : j.yes(data.result); };
+  return w;
+});
+const run = scenario => new Promise((yes, no) => { jobs.set(++jobId, { yes, no }); pool[turn++ % pool.length].postMessage({ id: jobId, scenario }); });
+
+/* ---------- town ---------- */
+function say(text = '', bad = false) { $('status').textContent = text; $('status').className = bad ? 'bad' : ''; }
+
+async function open(id, query) {
+  const mine = ++token; playing = false; syncPlay(); say(query ? `Finding ${query} and its roads. This can take up to a minute.` : 'Loading the map.');
+  try {
+    let t;
+    if (id) { const r = await fetch(`data/${id}.json`); if (!r.ok) throw new Error('The saved town did not load. Refresh the page.'); t = await r.json(); }
+    else { t = await findTown(query); if (mine !== token) return; t.osm = await fetchRoads(t.bbox); }
+    if (mine !== token) return;
+    const n = toNetwork(t);
+    if (!n.homes.length) throw new Error(`No residential streets were found in ${t.name}. Try a nearby town.`);
+    if (!n.exits.length) throw new Error(`No main road out of ${t.name} was found, so there is nothing to test. Try a nearby town.`);
+    town = t; net = n; fix = null; base = shown = undefined;
+    const [s, w, no, e] = net.bbox;
+    plan = { cars: net.cars, window: 60, closedExits: t.closedExits || [], fire: t.fire || null, waves: false, contraflow: [], addLane: [], newLinks: [] };
+    town.fireSpot = t.fire || { lat: no, lon: e, toward: 225, kmh: 3, start: 0 };
+    pool.forEach(p => p.postMessage({ net }));
+    const lat0 = (s + no) / 2, lon0 = (w + e) / 2, kx = Math.cos(lat0 * Math.PI / 180) * 111320;
+    geo.to = (la, lo) => [(lo - lon0) * kx, (lat0 - la) * 110540]; geo.back = (x, y) => [lat0 - y / 110540, lon0 + x / kx];
+    geo = Object.assign(net.links.map(l => shape(l.pts)), { to: geo.to, back: geo.back });
+    fit(); fillControls(); T = 0; document.title = `Way Out: ${t.name}`;
+    for (const b of $('saved').children) b.setAttribute('aria-current', b.dataset.id === id);
+    const note = id === 'paradise' ? 'The morning of 8 November 2018, with the fire matched to three recorded road closures.' : t.fire ? 'Fire start and wind are an illustration, not a record.'
+      : net.guessed ? 'No population was listed, so the car count is a guess. Adjust it below.' : `Car count comes from a population of ${num(t.people)}. Adjust it below.`;
+    await rerun(note, true);
+  } catch (e) { if (mine === token) say(e.message, true); }
+}
+const shape = pts => { const xy = new Float32Array(pts.length * 2), cum = new Float32Array(pts.length); pts.forEach(([a, o], i) => { const [x, y] = geo.to(a, o); xy[2 * i] = x; xy[2 * i + 1] = y; if (i) cum[i] = cum[i - 1] + Math.hypot(x - xy[2 * i - 2], y - xy[2 * i - 1]); }); return { xy, cum }; };
+
+function fit() {
+  measure(); const wide = innerWidth > 820, L = wide ? 330 : 10, R = wide ? 318 : 10, B = wide ? 150 : 10;
+  const [s, w, n, e] = net.bbox, [x0, y0] = geo.to(n, w), [x1, y1] = geo.to(s, e);
+  view.k = Math.min((W - L - R - 20) / (x1 - x0), (H - B - 20) / (y1 - y0)); view.x = (x0 + x1) / 2 - (L - R) / 2 / view.k; view.y = (y0 + y1) / 2 + B / 2 / view.k; stale = true;
+}
+
+let timer;
+function change() { clearTimeout(timer); timer = setTimeout(() => rerun(), 200); fillControls(); }
+async function rerun(note = '', start = false) {
+  const mine = ++token; clearFixes(); fix = null;
+  try {
+    const r = await run({ ...plan, record: true }); if (mine !== token) return;
+    base = shown = r; ready(note);
+    if (start && !calm) { playing = true; syncPlay(); }
+  } catch (e) { if (mine === token) say(`The simulation stopped: ${e.message}`, true); }
+}
+function ready(note) {
+  shown.backward = new Set(shown.flipped);
+  T = Math.min(T, span()); stale = true;
+  const stuck = shown.stranded; say([stuck && `${plural(stuck, 'car')} had no open road out.`, note].filter(Boolean).join(' '), stuck > shown.n * .01);
+  fillControls(); drawChart();
+}
+const span = () => Math.max(60, base.end * 60, shown.end * 60);
+
+/* ---------- controls ---------- */
+const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
+function fillControls() {
+  const f = town.fireSpot, on = !!plan.fire;
+  $('cars').value = plan.cars; $('carsOut').value = num(plan.cars); $('window').value = plan.window; $('windowOut').value = plan.window < 120 ? `${plan.window} min` : `${+(plan.window / 60).toFixed(1)} h`;
+  $('fireOn').checked = on; $('wind').value = f.toward; $('windOut').value = COMPASS[Math.round(f.toward / 45) % 8];
+  $('speed').value = f.kmh / 1.609; $('speedOut').value = `${(f.kmh / 1.609).toFixed(1)} mph`; $('wind').disabled = $('speed').disabled = !on;
+  $('exits').replaceChildren(...usedExits().map(x => { const l = document.createElement('label'), c = document.createElement('input'), b = document.createElement('b'); l.className = 'check'; c.type = 'checkbox'; c.checked = !plan.closedExits.includes(x.id); c.onchange = () => toggleExit(x.id); b.dataset.id = x.id; b.textContent = num(shown?.byExit[x.id] || 0); l.append(c, x.id, b); return l; }));
+  $('exitCount').textContent = `(${usedExits().length - plan.closedExits.length} used, ${plan.closedExits.length} shut)`;
+}
+// Big towns touch dozens of streets at the edge; list only those people use or that someone has shut.
+const usedExits = () => net.exits.filter(x => plan.closedExits.includes(x.id) || shown?.byExit[x.id]);
+function toggleExit(id) { const c = new Set(plan.closedExits); c.has(id) ? c.delete(id) : c.add(id); plan.closedExits = [...c]; change(); }
+function setFire(p) { town.fireSpot = { ...town.fireSpot, ...p }; if (plan.fire || p.lat) plan.fire = town.fireSpot; change(); }
+$('cars').oninput = e => { plan.cars = +e.target.value; change(); };
+$('window').oninput = e => { plan.window = +e.target.value; change(); };
+$('fireOn').onchange = e => { plan.fire = e.target.checked ? town.fireSpot : null; change(); };
+$('wind').oninput = e => setFire({ toward: +e.target.value });
+$('speed').oninput = e => setFire({ kmh: e.target.value * 1.609 });
+$('moveFire').onclick = () => place(!placing);
+function place(on) { placing = on; map.classList.toggle('placing', on); $('moveFire').setAttribute('aria-pressed', on); $('moveFire').textContent = on ? 'Click where it starts' : 'Place fire on map'; }
+$('search').onsubmit = e => { e.preventDefault(); const q = $('q').value.trim(); if (q) open(null, q); };
+$('saved').append(...Object.entries(SAVED).map(([id, name]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.dataset.id = id; b.onclick = () => open(id); return b; }));
+
+/* ---------- fixes ---------- */
+function clearFixes() { tried = []; $('list').replaceChildren(); $('prog').hidden = true; $('find').disabled = false; $('findNote').textContent = 'Tests changes to roads and to how people leave, three times each.'; }
+$('find').onclick = async () => {
+  if (!base) return;
+  const mine = token, began = performance.now(), p = $('prog'); let done = 0; clearFixes(); $('find').disabled = true; p.hidden = false; p.removeAttribute('value');
+  const each = s => Promise.all(SEEDS.map(seed => run({ ...s, seed }).then(r => { if (mine === token) p.value = ++done; return r; })));
+  try {
+    const before = await each(plan), list = candidates(net, plan, before[0]); if (mine !== token) return; p.max = SEEDS.length * (list.length + 1); p.value = done;
+    const all = await Promise.all(list.map(async f => ({ f, ...compare(before, await each(apply(plan, f))) }))); if (mine !== token) return;
+    tried = all.sort(better); $('findNote').textContent = `Ran ${done} evacuations in ${((performance.now() - began) / 1000).toFixed(1)} seconds. Pick one to watch it.`; showFixes();
+  } catch (e) { if (mine === token) $('findNote').textContent = `The search stopped: ${e.message}`; }
+  if (mine === token) { $('find').disabled = false; p.hidden = true; }
+};
+function gain(x) {
+  const m = x.minutes == null ? '' : Math.abs(x.minutes) < 1 ? 'no time saved' : `${plural(Math.abs(x.minutes), 'minute')} ${x.minutes > 0 ? 'sooner' : 'later'}`;
+  if (!plan.fire) return m || 'no clear change';
+  if (x.f.carShare) return `Cars met by fire fall from ${Math.round(x.before * 100)}% to ${Math.round(x.after * 100)}%${m ? ', ' + m : ''}`;
+  return `${x.saved > 0 ? num(x.saved) + ' fewer' : num(-x.saved) + ' more'} cars met by fire${m ? ', ' + m : ''}`;
+}
+// Worth showing as a gain: every repeat agrees, by at least 1% of cars or 2 minutes, and nothing else gets worse.
+const helps = x => { const a = plan.fire && x.savedLow > plan.cars * .01, b = x.low > 2; return (a || b) && (x.minutes ?? 0) > -2 && x.savedLow > -plan.cars * .01; };
+function showFixes() {
+  $('list').replaceChildren(...tried.slice(0, 10).map(x => {
+    const li = document.createElement('li'), b = document.createElement('button'), add = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; e.textContent = text; b.append(e); };
+    b.type = 'button'; b.className = `sign ${helps(x) ? x.f.kind : 'weak'}`; b.setAttribute('aria-pressed', fix === x.f);
+    add('strong', '', x.f.title); add('span', '', x.f.action); add('span', 'gain', helps(x) ? gain(x) : 'No clear gain'); if (helps(x)) add('span', 'note', x.f.note);
+    b.onclick = () => choose(fix === x.f ? null : x.f); li.append(b); return li;
+  }));
+}
+async function choose(f) {
+  const mine = ++token; fix = f;
+  const r = f ? await run({ ...apply(plan, f), record: true }) : base; if (mine !== token) return;
+  geo.length = net.links.length; for (const { a, b } of f?.patch.newLinks || []) { const p = [[net.lat[a], net.lon[a]], [net.lat[b], net.lon[b]]]; geo.push(shape(p), shape([p[1], p[0]])); }
+  shown = r; T = 0; ready(f ? `Showing: ${f.title}, ${f.action.toLowerCase()}. The dashed line is without it.` : ''); showFixes(); if (!calm) playing = true; syncPlay();
+  if (innerWidth <= 820) scrollTo({ top: 0, behavior: calm ? 'auto' : 'smooth' });
+}
+
+/* ---------- drawing ---------- */
+function measure() { const r = map.getBoundingClientRect(); dpr = Math.min(2, devicePixelRatio || 1); W = r.width; H = r.height; for (const c of [map, roads]) { c.width = W * dpr; c.height = H * dpr; } stale = true; }
+const sx = x => (x - view.x) * view.k + W / 2, sy = y => (y - view.y) * view.k + H / 2;
+function trace(c, xy) { c.moveTo(sx(xy[0]), sy(xy[1])); for (let i = 2; i < xy.length; i += 2) c.lineTo(sx(xy[i]), sy(xy[i + 1])); }
+
+function drawRoads() {
+  const c = rg; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.fillStyle = C.land; c.fillRect(0, 0, W, H); c.lineCap = c.lineJoin = 'round';
+  if (net.polygon) { c.beginPath(); for (const r of net.polygon) { r.forEach(([o, a], i) => { const [x, y] = geo.to(a, o); i ? c.lineTo(sx(x), sy(y)) : c.moveTo(sx(x), sy(y)); }); c.closePath(); } c.fillStyle = '#edf1e8'; c.fill('evenodd'); c.strokeStyle = '#a9b5a6'; c.lineWidth = 1.5; c.setLineDash([7, 5]); c.stroke(); c.setLineDash([]); }
+  const pass = (pick, w, color) => { c.beginPath(); net.links.forEach((l, i) => { if (pick(l)) trace(c, geo[i].xy); }); c.lineWidth = w; c.strokeStyle = color; c.stroke(); };
+  const z = Math.max(.7, Math.min(2.4, view.k * 12)), once = l => l.rev < 0 || l.a < l.b;
+  pass(l => !l.main && once(l), 1.5 * z, '#fff'); pass(l => l.main && once(l), 6 * z, '#98a596'); pass(l => l.main && once(l), 4.2 * z, '#fff');
+  if (fix) { const named = new Set([...(fix.patch.contraflow || []), ...(fix.patch.addLane || [])]); if (named.size) pass(l => named.has(l.name) && once(l), 5 * z, C.sign); if (geo.length > net.links.length) { c.beginPath(); trace(c, geo[net.links.length].xy); c.lineWidth = 9; c.strokeStyle = C.sign; c.stroke(); } }
+  // Names go on the longest stretch of each main road, skipping any that would overlap.
+  const longest = new Map(), taken = []; net.links.forEach((l, i) => { if (l.main && l.name !== 'unnamed road' && l.len > (longest.get(l.name)?.len || 150)) longest.set(l.name, { len: l.len, i }); });
+  const free = b => taken.every(t => b[0] > t[2] || b[2] < t[0] || b[1] > t[3] || b[3] < t[1]);
+  exitBoxes = []; c.textBaseline = 'middle'; c.font = '800 13px Overpass, sans-serif';
+  for (const x of usedExits()) {
+    const n = x.nodes[0]; let [px, py] = geo.to(net.lat[n], net.lon[n]); const label = `${x.name}`, w = c.measureText(label).width + 16, wide = innerWidth > 820;
+    const lo = wide ? 334 : 6, hi = W - (wide ? 320 : 6) - w, bottom = H - (wide ? 190 : 14); px = Math.max(lo, Math.min(hi, sx(px) - w / 2)); py = Math.max(18, Math.min(bottom, sy(py)));
+    const shut = plan.closedExits.includes(x.id); let b = [px, py - 12, px + w, py + 12]; for (let k = 0; k < 12 && !free(b); k++) { py += py > H / 2 ? -26 : 26; b = [px, py - 12, px + w, py + 12]; }
+    if (!free(b)) continue; taken.push(b); exitBoxes.push({ b, id: x.id }); c.beginPath(); c.roundRect(b[0], b[1], w, 24, 5); c.fillStyle = shut ? '#cbd2c7' : C.sign; c.fill(); c.fillStyle = shut ? C.soft : '#fff'; c.fillText(label, px + 8, py + 1.5);
+    if (shut) { c.fillRect(px + 8, py, w - 16, 1.5); }
+  }
+  c.font = '600 12px Overpass, sans-serif'; c.textAlign = 'center';
+  for (const [name, { i }] of [...longest].sort((a, b) => b[1].len - a[1].len)) { const { xy } = geo[i], m = (xy.length >> 2) * 2, x = sx(xy[m]), y = sy(xy[m + 1]), w = c.measureText(name).width / 2 + 4, b = [x - w, y - 9, x + w, y + 9]; if (x < 0 || y < 0 || x > W || y > H || !free(b)) continue; taken.push(b); c.lineWidth = 3.5; c.strokeStyle = '#ffffffd9'; c.strokeText(name, x, y); c.fillStyle = C.ink; c.fillText(name, x, y); }
+  c.textAlign = 'left'; stale = false;
+}
+
+function drawFire() {
+  const f = plan.fire; if (!f) return; const [ox, oy] = geo.to(f.lat, f.lon), age = T - (f.start || 0) * 60;
+  const oval = sec => { g.beginPath(); for (let i = 0; i < 90; i++) { const u = i / 45 - 1, a = f.toward * Math.PI / 180 + Math.sign(u) * Math.abs(u) ** 3 * Math.PI, d = fireSpeed(f, a) * Math.max(0, sec); g.lineTo(sx(ox + Math.sin(a) * d), sy(oy - Math.cos(a) * d)); } g.closePath(); };
+  if (age > 0) { oval(age); g.fillStyle = '#e8590c5e'; g.fill(); g.lineWidth = 3; g.strokeStyle = C.fire; g.stroke(); if (age > BURN) { oval(age - BURN); g.fillStyle = '#3a302a52'; g.fill(); } }
+  const x = sx(ox), y = sy(oy), a = f.toward * Math.PI / 180, dx = Math.sin(a), dy = -Math.cos(a);
+  g.lineWidth = 4; g.strokeStyle = C.ink; g.beginPath(); g.moveTo(x, y); g.lineTo(x + dx * 42, y + dy * 42); g.moveTo(x + dx * 42 - (dx + dy * .7) * 12, y + dy * 42 - (dy - dx * .7) * 12); g.lineTo(x + dx * 42, y + dy * 42); g.lineTo(x + dx * 42 - (dx - dy * .7) * 12, y + dy * 42 - (dy + dx * .7) * 12); g.stroke();
+  g.beginPath(); g.arc(x, y, 8, 0, 7); g.fillStyle = C.fire; g.fill(); g.lineWidth = 2; g.stroke();
+}
+
+const spots = [[], [], []];
+function drawCars() {
+  const { from, link, time, exposedAt } = shown.trips, nBase = net.links.length; let moving = 0, stuck = 0, hot = 0; for (const s of spots) s.length = 0;
+  for (let c = 0; c < shown.n; c++) {
+    const met = exposedAt[c] <= T; if (met) hot++;
+    let lo = from[c], hi = from[c + 1] - 1; if (hi < lo || time[lo] > T || time[hi] <= T && link[hi] === -1) continue;
+    while (lo < hi) { const m = lo + hi + 1 >> 1; if (time[m] <= T) lo = m; else hi = m - 1; }
+    const id = link[lo]; if (id < 0) continue; const q = geo[id], back = shown.backward.has(id), len = q.cum.at(-1), free = len / (id < nBase ? net.links[id].v : 9);
+    const next = lo + 1 < from[c + 1] ? time[lo + 1] : Infinity, took = next - time[lo], slow = took > free * 3 && took > free + 20, along = len * Math.min(1, (T - time[lo]) / Math.max(free, Math.min(took, 1e6))), d = back ? len - along : along;
+    slow ? stuck++ : moving++; let i = 1; while (i < q.cum.length - 1 && q.cum[i] < d) i++;
+    const r = (d - q.cum[i - 1]) / (q.cum[i] - q.cum[i - 1] || 1), j = 2 * i; spots[met ? 2 : slow ? 1 : 0].push(sx(q.xy[j - 2] + (q.xy[j] - q.xy[j - 2]) * r), sy(q.xy[j - 1] + (q.xy[j + 1] - q.xy[j - 1]) * r));
+  }
+  const s = Math.max(2.4, Math.min(6, view.k * 45)); [C.move, C.jam, C.fire].forEach((color, k) => { g.fillStyle = color; const p = spots[k]; for (let i = 0; i < p.length; i += 2) g.fillRect(p[i] - s / 2, p[i + 1] - s / 2, s, s); });
+  $('moving').value = num(moving); $('jammed').value = num(stuck); $('hot').value = num(hot);
+}
+const outBy = (a, t) => { let lo = 0, hi = a.length; while (lo < hi) { const m = lo + hi >> 1; a[m] <= t ? lo = m + 1 : hi = m; } return lo; };
+const stamp = s => { const m = Math.floor(s / 60); return town.clock != null ? new Date(2018, 10, 8, town.clock, m).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : m < 60 ? `${m} min in` : `${Math.floor(m / 60)} h ${m % 60} min in`; };
+
+function drawChart() {
+  const c = $('chart'), r = c.getBoundingClientRect(), x = c.getContext('2d'); if (!r.width) return; c.width = r.width * dpr; c.height = r.height * dpr; x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const end = span(), top = 4, h = r.height - 20, line = q => { x.beginPath(); for (let i = 0; i <= 200; i++) { const t = i / 200 * end; x.lineTo(i / 200 * r.width, top + h - h * outBy(q.outT, t) / Math.max(1, q.n)); } };
+  x.fillStyle = '#e8ede3'; x.fillRect(0, top, r.width, h); line(shown); x.lineTo(r.width, top + h); x.lineTo(0, top + h); x.fillStyle = '#0067472e'; x.fill(); line(shown); x.lineWidth = 2.5; x.strokeStyle = C.sign; x.stroke();
+  if (shown !== base) { line(base); x.setLineDash([6, 5]); x.strokeStyle = C.ink; x.lineWidth = 2; x.stroke(); x.setLineDash([]); }
+  x.font = '600 12px Overpass, sans-serif'; x.fillStyle = C.soft; x.fillText('Cars out of town', 10, top + 14);
+  if (shown.t90) { const p = shown.t90 * 60 / end * r.width, s = `9 in 10 out: ${stamp(shown.t90 * 60)}`; x.fillStyle = C.ink; x.fillRect(p, top, 1.5, h); x.fillText(s, Math.max(0, Math.min(r.width - x.measureText(s).width, p - x.measureText(s).width / 2)), r.height - 3); }
+  drawChart.end = end; drawChart.img = c;
+}
+let last = 0;
+function frame(now) {
+  const dt = Math.min(.1, (now - last) / 1000); last = now;
+  if (shown) {
+    if (playing) { T += dt * span() / 45; if (T >= span()) { T = span(); playing = false; syncPlay(); } }
+    if (stale) drawRoads();
+    g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(roads, 0, 0); g.setTransform(dpr, 0, 0, dpr, 0, 0); drawFire(); drawCars();
+    $('clock').textContent = stamp(T); $('gone').value = `${num(outBy(shown.outT, T))} of ${num(shown.n)}`;
+    if (document.activeElement !== $('seek') || playing) $('seek').value = T / span() * 1000; $('chartWrap').style.setProperty('--at', T / span());
+  }
+  requestAnimationFrame(frame);
+}
+function syncPlay() { $('play').classList.toggle('on', playing); $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play'); }
+$('play').onclick = () => { if (!shown) return; if (T >= span()) T = 0; playing = !playing; syncPlay(); };
+$('seek').oninput = e => { if (!shown) return; playing = false; syncPlay(); T = e.target.value / 1000 * span(); };
+
+/* ---------- moving the map ---------- */
+const down = new Map(); let moved = 0;
+const zoom = (f, x, y) => { const k = Math.max(.01, Math.min(2, view.k * f)), r = 1 / view.k - 1 / k; view.x += (x - W / 2) * r; view.y += (y - H / 2) * r; view.k = k; stale = true; };
+const at = e => { const r = map.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+map.onpointerdown = e => { map.setPointerCapture(e.pointerId); down.set(e.pointerId, at(e)); moved = down.size > 1 ? 99 : 0; };
+map.onpointermove = e => {
+  const was = down.get(e.pointerId); if (!was || !net) return; const p = at(e), other = [...down].find(([id]) => id !== e.pointerId)?.[1];
+  if (other) zoom(Math.hypot(p[0] - other[0], p[1] - other[1]) / Math.max(1, Math.hypot(was[0] - other[0], was[1] - other[1])), (p[0] + other[0]) / 2, (p[1] + other[1]) / 2);
+  else { view.x -= (p[0] - was[0]) / view.k; view.y -= (p[1] - was[1]) / view.k; stale = true; }
+  moved += Math.hypot(p[0] - was[0], p[1] - was[1]); down.set(e.pointerId, p);
+};
+map.onpointerup = map.onpointercancel = e => {
+  const p = at(e), click = down.delete(e.pointerId) && moved < 5 && e.type === 'pointerup'; if (!click || !net) return;
+  if (placing) { const [lat, lon] = geo.back((p[0] - W / 2) / view.k + view.x, (p[1] - H / 2) / view.k + view.y); place(false); T = 0; setFire({ lat, lon, start: 0 }); return; }
+  const hit = exitBoxes.find(({ b }) => p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]); if (hit) toggleExit(hit.id);
+};
+map.addEventListener('wheel', e => { e.preventDefault(); if (net) zoom(Math.exp(-e.deltaY * .0015), ...at(e)); }, { passive: false });
+map.onkeydown = e => { const s = 60 / view.k, m = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key]; if (m) { view.x += m[0]; view.y += m[1]; stale = true; } else if (e.key === '+' || e.key === '=') zoom(1.25, W / 2, H / 2); else if (e.key === '-') zoom(.8, W / 2, H / 2); else if (e.key === 'Escape') place(false); else return; e.preventDefault(); };
+addEventListener('resize', () => { if (net) fit(); });
+new ResizeObserver(() => { if (shown) drawChart(); }).observe($('chartWrap'));
+document.fonts?.ready.then(() => { stale = true; if (shown) drawChart(); });
+
+requestAnimationFrame(frame); open('paradise');
