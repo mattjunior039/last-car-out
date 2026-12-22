@@ -1,5 +1,5 @@
 import { findTown, fetchRoads, toNetwork } from './towns.js';
-import { relief } from './relief.js';
+import { hold, relief } from './relief.js';
 import { fireSpeed, BURN } from './sim.js';
 import { SEEDS, apply, candidates, compare, better, helps, sameAs, buildPlan, badDays, slower } from './fixes.js';
 
@@ -11,7 +11,7 @@ const num = n => Math.round(n).toLocaleString('en-US'), plural = (n, w) => `${nu
 const map = $('map'), g = map.getContext('2d'), roads = document.createElement('canvas'), rg = roads.getContext('2d'), signs = document.createElement('canvas'), sg = signs.getContext('2d');
 
 let town, net, plan, geo = [], base, shown, fix = null, view = { x: 0, y: 0, k: .05 }, W = 0, H = 0, dpr = 1;
-let T = 0, playing = false, stale = true, placing = false, token = 0, exitBoxes = [], ground = null, tried = [], before, full = null;
+let T = 0, playing = false, stale = true, placing = false, token = 0, exitBoxes = [], ground = null, area = null, tried = [], before, full = null;
 
 /* ---------- workers ---------- */
 const jobs = new Map(); let jobId = 0, turn = 0;
@@ -39,7 +39,7 @@ async function open(id, query) {
     const n = toNetwork(t);
     if (!n.homes.length) throw new Error(`No residential streets were found in ${t.name}. Try a nearby town.`);
     if (!n.exits.length) throw new Error(`No main road out of ${t.name} was found, so there is nothing to test. Try a nearby town.`);
-    town = t; net = n; fix = null; ground = null; $('townName').textContent = t.name; $('setup').open = true; relief(n.bbox).then(x => { if (town === t) { ground = x; stale = true; } }).catch(() => {}); base = shown = undefined; clearFixes();
+    town = t; net = n; fix = null; ground = area = null; $('townName').textContent = t.name; $('setup').open = true; base = shown = undefined; clearFixes();
     const [s, w, no, e] = net.bbox;
     plan = { cars: net.cars, window: 60, closedExits: t.closedExits || [], fire: t.fire || null, waves: false, contraflow: [], addLane: [], newLinks: [] };
     town.fireSpot = t.fire || { lat: no, lon: e, toward: 225, kmh: 3, start: 0 };
@@ -59,6 +59,9 @@ const shape = pts => { const xy = new Float32Array(pts.length * 2), cum = new Fl
 function fit() {
   measure(); const [s, w, n, e] = net.bbox, [x0, y0] = geo.to(n, w), [x1, y1] = geo.to(s, e), pad = innerWidth > 820 ? 60 : 24;
   view.k = Math.min((W - pad) / (x1 - x0), (H - pad) / (y1 - y0)); view.x = (x0 + x1) / 2; view.y = (y0 + y1) / 2; stale = true;
+  const wide = W / 2 / view.k, tall = H / 2 / view.k; if (area && wide <= area.x && tall <= area.y) return;
+  const mine = area = { x: wide * 1.4, y: tall * 1.4 }, [no, we] = geo.back(-mine.x, -mine.y), [so, ea] = geo.back(mine.x, mine.y);
+  relief([so, we, no, ea]).then(x => { if (area === mine) { ground = x; stale = true; } }).catch(() => {});
 }
 
 let timer;
@@ -291,14 +294,14 @@ $('seek').oninput = e => { if (!shown) return; playing = false; syncPlay(); T = 
 
 /* ---------- moving the map ---------- */
 const down = new Map(); let moved = 0;
-const zoom = (f, x, y) => { const k = Math.max(.01, Math.min(2, view.k * f)), r = 1 / view.k - 1 / k; view.x += (x - W / 2) * r; view.y += (y - H / 2) * r; view.k = k; stale = true; };
+const zoom = (f, x, y) => { const k = Math.max(W / (2 * area.x), H / (2 * area.y), Math.min(2, view.k * f)), r = 1 / view.k - 1 / k; view.x += (x - W / 2) * r; view.y += (y - H / 2) * r; view.k = k; hold(view, area, W, H); stale = true; };
 const at = e => { const r = map.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 const onSign = p => exitBoxes.find(({ b }) => p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]);
 map.onpointerdown = e => { map.setPointerCapture(e.pointerId); down.set(e.pointerId, at(e)); moved = down.size > 1 ? 99 : 0; };
 map.onpointermove = e => {
   const p = at(e), was = down.get(e.pointerId); if (!was && !placing) map.style.cursor = onSign(p) ? 'pointer' : ''; if (!was || !net) return; const other = [...down].find(([id]) => id !== e.pointerId)?.[1];
   if (other) zoom(Math.hypot(p[0] - other[0], p[1] - other[1]) / Math.max(1, Math.hypot(was[0] - other[0], was[1] - other[1])), (p[0] + other[0]) / 2, (p[1] + other[1]) / 2);
-  else { view.x -= (p[0] - was[0]) / view.k; view.y -= (p[1] - was[1]) / view.k; stale = true; }
+  else { view.x -= (p[0] - was[0]) / view.k; view.y -= (p[1] - was[1]) / view.k; hold(view, area, W, H); stale = true; }
   moved += Math.hypot(p[0] - was[0], p[1] - was[1]); down.set(e.pointerId, p);
 };
 map.onpointerup = map.onpointercancel = e => {
@@ -307,7 +310,7 @@ map.onpointerup = map.onpointercancel = e => {
   const hit = onSign(p); if (hit) toggleExit(hit.id);
 };
 map.addEventListener('wheel', e => { e.preventDefault(); if (net) zoom(Math.exp(-e.deltaY * .0015), ...at(e)); }, { passive: false });
-map.onkeydown = e => { const s = 60 / view.k, m = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key]; if (m) { view.x += m[0]; view.y += m[1]; stale = true; } else if (e.key === '+' || e.key === '=') zoom(1.25, W / 2, H / 2); else if (e.key === '-') zoom(.8, W / 2, H / 2); else if (e.key === 'Escape') place(false); else return; e.preventDefault(); };
+map.onkeydown = e => { const s = 60 / view.k, m = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key]; if (m) { view.x += m[0]; view.y += m[1]; hold(view, area, W, H); stale = true; } else if (e.key === '+' || e.key === '=') zoom(1.25, W / 2, H / 2); else if (e.key === '-') zoom(.8, W / 2, H / 2); else if (e.key === 'Escape') place(false); else return; e.preventDefault(); };
 document.fonts?.load('700 13px Archivo').then(() => { stale = true; if (shown) drawChart(); });
 addEventListener('resize', () => { if (net) fit(); });
 new ResizeObserver(() => { if (shown) drawChart(); }).observe($('chartWrap'));
