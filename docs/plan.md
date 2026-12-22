@@ -1,4 +1,4 @@
-# Way Out: build plan
+# Last Car Out: build plan
 
 Spec: [design.md](design.md). No dependencies, no build step. Tests: `npm test`.
 

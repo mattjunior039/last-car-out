@@ -1,4 +1,4 @@
-# Way Out: design
+# Last Car Out: design
 
 **What it is.** A website. Pick a town, watch everyone try to leave at once, light a fire, and get the changes that help most.
 

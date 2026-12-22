@@ -1,8 +1,8 @@
-# Way Out
+# Last Car Out
 
 Pick a town, watch everyone try to leave at once, light a wildfire, and find the changes that get people out.
 
-**[Open the live page](https://mattjunior039.github.io/way-out/)**
+**[Open the live page](https://mattjunior039.github.io/last-car-out/)**
 
 It runs entirely in the browser. There is nothing to install and no server to keep up.
 

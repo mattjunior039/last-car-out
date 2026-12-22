@@ -46,7 +46,7 @@ async function open(id, query) {
     const lat0 = (s + no) / 2, lon0 = (w + e) / 2, kx = Math.cos(lat0 * Math.PI / 180) * 111320;
     geo.to = (la, lo) => [(lo - lon0) * kx, (lat0 - la) * 110540]; geo.back = (x, y) => [lat0 - y / 110540, lon0 + x / kx];
     geo = Object.assign(net.links.map(l => shape(l.pts)), { to: geo.to, back: geo.back });
-    fit(); fillControls(); T = 0; document.title = `Way Out: ${t.name}`;
+    fit(); fillControls(); T = 0; document.title = `Last Car Out: ${t.name}`;
     for (const b of $('saved').children) b.setAttribute('aria-current', b.dataset.id === id);
     const note = id === 'paradise' ? 'The morning of 8 November 2018, with the fire matched to three recorded road closures.' : t.fire ? 'Fire start and wind are an illustration, not a record.'
       : net.guessed ? 'No population was listed, so the car count is a guess. Adjust it below.' : `Car count comes from a population of ${num(t.people)}. Adjust it below.`;
